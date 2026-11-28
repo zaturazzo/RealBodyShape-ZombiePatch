@@ -720,14 +720,60 @@ public final class RBSHook {
         return m;
     }
 
-    /** the variant body a zombie wears: another mod's NPC the HD add-on's (when there), every other one the usual */
+    /** the variant body a zombie wears: another mod's NPC its HD body and head, every other one wornVariantModel */
     static Object zombieVariantModel(Object chr, boolean female, int v) throws Exception {
         if (isNpc(chr)) {
             Object visual = visualOf(chr);
             Object h = npcModel(chr, visual, female, v);
             if (h != null) return h;
         }
-        return variantModelOf(female, v);
+        return wornVariantModel(female, v);
+    }
+
+    /**
+     * The body every zombie and zombie corpse of a variant draws: the HD add-on's (the variant subdivided, the game's
+     * head; zombie_hd.py) when its model script is there, the config allows it (hdzombies, on unless set to 0) and
+     * the variant file the game loads is Zombie Bodies' own .x - another mod's zombie body (Tomb's add-on builds
+     * Skinned/Zombie/*.fbx, and its clothes are made for that body) keeps its own. Else the low-poly variant; null when
+     * Zombie Bodies is off. User, 2026-11-27: "ลองทำซอมบี้ HD ทุกตัวในเกมก่อน" (until then only other mods' NPCs).
+     */
+    static Object wornVariantModel(boolean female, int v) throws Exception {
+        Object base = variantModelOf(female, v);
+        if (base == null || !hdZombies || !hdBodyOk(female, v)) return base;
+        Object h = hdVariantModelOf(female, v);
+        return h != null ? h : base;
+    }
+
+    /** the variant file the game loads for this body is Zombie Bodies' own .x (found once per body) */
+    private static boolean hdBodyOk(boolean female, int v) {
+        int i = (female ? 0 : NAMES.length) + v;
+        int s = hdOk[i];
+        if (s == 0) {
+            String file = (female ? "Female" : "Male") + "Body_" + NAMES[v];
+            String p = Clean.whereIs("media/models_X/Skinned/Zombie/" + file);
+            String n = p == null ? "" : p.replace('\\', '/').toLowerCase(java.util.Locale.ROOT);
+            boolean ok = n.endsWith(".x") && n.contains("/realbodyshapezombies/");
+            s = ok ? 1 : 2;
+            hdOk[i] = s;
+            if (!ok) log("zombie body: " + file + " is loaded from " + (p == null ? "nowhere found" : p)
+                    + " - another mod's zombie body: those zombies keep it, not the HD one");
+        }
+        return s == 1;
+    }
+
+    private static volatile boolean hdZombies = true;
+    /** per body (women's variants, then men's): 0 not checked yet, 1 Zombie Bodies' own file, 2 another mod's */
+    private static final int[] hdOk = new int[2 * NAMES.length];
+
+    /** the body a corpse (or the atlas's copy of one) draws: another mod's NPC the HD body it wore alive, else the
+     *  zombie's (wornVariantModel) - the same model its clothes are fitted against (Fit) */
+    static Object corpseWorn(Object visual, boolean female, int v) throws Exception {
+        Object owner = ownerOf(visual);
+        if (owner != null && !isLiveZombie(owner) && isNpc(owner)) {
+            Object h = npcModel(owner, visual, female, v);
+            if (h != null) return h;
+        }
+        return wornVariantModel(female, v);
     }
 
     /** the HD body of an NPC (live, or its corpse: owner), with its head when it has one (NpcHeads); null = none */
@@ -764,7 +810,7 @@ public final class RBSHook {
             name = getModelScript.invoke(scriptManager, base) != null ? base
                     : getModelScript.invoke(scriptManager, "Base." + base) != null ? "Base." + base : "";
             hdScripts.put(base, name);
-            if (!name.isEmpty() && hdLogs++ < 2) log("zombie body: other mods' NPCs wear the HD add-on's bodies (" + name + ")");
+            if (!name.isEmpty() && hdLogs++ < 2) log("zombie body: zombies and other mods' NPCs wear the HD add-on's bodies (" + name + ")");
         }
         return name.isEmpty() ? null : getLoadedModel.invoke(modelManager, name);
     }
@@ -874,13 +920,8 @@ public final class RBSHook {
         }
         keptBody.remove(visual);
         int v = variantOfVisual(visual);
-        // another mod's NPC's corpse (it keeps the rbsNpc mark): the HD body it wore alive, when there
-        Object owner = ownerOf(visual);
-        if (owner != null && !isLiveZombie(owner) && isNpc(owner)) {
-            Object h = npcModel(owner, visual, female, v);
-            if (h != null) return h;
-        }
-        return variantModelOf(female, v);
+        // another mod's NPC's corpse (it keeps the rbsNpc mark): the HD body it wore alive; a zombie's: its HD body too
+        return corpseWorn(visual, female, v);
     }
 
     private static Object variantModel(boolean female, int hash) throws Exception {
@@ -1401,7 +1442,7 @@ public final class RBSHook {
             if (mt == cfgMtime) return;
             cfgMtime = mt;
             int[] w = weights.clone();
-            boolean en = enabled, fe = true, pl = true;
+            boolean en = enabled, fe = true, pl = true, hz = true;
             int[] wf = null, wm = null;
             Map<String, int[]> gw = new java.util.HashMap<>();
             Map<String, String> og = new java.util.HashMap<>();
@@ -1435,6 +1476,7 @@ public final class RBSHook {
                         case "obese": w[3] = Integer.parseInt(v); break;
                         case "female": fe = !(v.equals("0") || v.equalsIgnoreCase("false")); break;
                         case "players": pl = !(v.equals("0") || v.equalsIgnoreCase("false")); break;
+                        case "hdzombies": hz = !(v.equals("0") || v.equalsIgnoreCase("false")); break;
                         default: break;
                     }
                 } catch (NumberFormatException ignored) {}
@@ -1447,6 +1489,7 @@ public final class RBSHook {
             enabled = en;
             females = fe;
             others = pl;
+            hdZombies = hz;
             cfgVersion++;
             StringBuilder groups = new StringBuilder();
             for (Map.Entry<String, int[]> e : gw.entrySet()) {
@@ -1459,7 +1502,8 @@ public final class RBSHook {
                         : w[0] + "/" + w[1] + "/" + w[2] + "/" + w[3])
                     + (gw.isEmpty() ? "" : "; by line of work (" + og.size() + " outfits)" + groups)
                     + (fe ? "" : ", female zombies keep the body the game loads")
-                    + (pl ? "" : ", other players keep the shared body"));
+                    + (pl ? "" : ", other players keep the shared body")
+                    + (hz ? "" : ", zombies keep the low-poly bodies (hdzombies=0)"));
         } catch (Exception e) {
             warn("config: " + e);
         }

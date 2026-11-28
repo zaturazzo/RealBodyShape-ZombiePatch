@@ -113,6 +113,22 @@ final class Clean {
         return ext != null && ext.equals(firstExisting(cleanFull)) ? clean : "";
     }
 
+    /** the file the game would load for a model path without its extension (the first type that exists, across the
+     *  mods), or null - RBSHook: is a zombie variant body Zombie Bodies' own .x or another mod's */
+    static String whereIs(String base) {
+        try {
+            if (!ready) init();
+            if (failed) return null;
+            for (String e : EXTS) {
+                Object p = getString.invoke(fileSystem, base + e);
+                if (p != null && new File(p.toString()).isFile()) return p.toString();
+            }
+        } catch (Throwable t) {
+            RBSHook.warn("could not tell where " + base + " is loaded from: " + t);
+        }
+        return null;
+    }
+
     private static String firstExisting(String base) throws Exception {
         for (String e : EXTS) if (exists(base + e)) return e;
         return null;

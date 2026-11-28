@@ -173,25 +173,29 @@ final class Fit {
         return describe(visual);
     }
 
-    /** a corpse's (or a copy's): the variant it keeps */
+    /** a corpse's (or a copy's): the variant it keeps, and the model it really draws (the HD add-on's, when there) */
     private static Object[] describe(Object visual) throws Exception {
         if (visual == null) return null;
-        return describe(RBSHook.isFemaleVisual(visual), RBSHook.variantOf(visual), 0, null, "zombie");
+        boolean female = RBSHook.isFemaleVisual(visual);
+        int v = RBSHook.variantOf(visual);
+        return describe(female, v, 0, RBSHook.corpseWorn(visual, female, v), "zombie");
     }
 
-    /** a live zombie: its variant, and the step toward the next one when it is an NPC set so (its body then needs a map
-     *  too: the model it really wears is looked up - another mod's NPC may wear the HD add-on's) */
+    /** a live zombie: its variant, and the step toward the next one when it is an NPC set so; the model it really
+     *  wears is looked up (the HD add-on's for every zombie when there): the body mesh is told from its clothes by it */
     private static Object[] describeLive(Object chr) throws Exception {
         Object visual = RBSHook.visualOf(chr);
         if (visual == null) return null;
         boolean female = RBSHook.isFemaleVisual(visual);
         int v = RBSHook.variantOf(visual);
         int q = v < RBSHook.NAMES.length - 1 ? RBSHook.blendStep(visual) : 0;
-        return describe(female, v, q, q > 0 ? RBSHook.zombieVariantModel(chr, female, v) : null, q > 0 ? "NPC" : "zombie");
+        return describe(female, v, q, RBSHook.zombieVariantModel(chr, female, v), q > 0 ? "NPC" : "zombie");
     }
 
     private static Object[] describe(boolean female, int v, int q, Object worn, String who) throws Exception {
-        if (v == 1 && q == 0) return null;                    // Normal: vanilla clothes fit already
+        // a variant without maps is the game's own body (the men's Normal): its clothes fit already. The women's Normal
+        // has maps since 2026-11-28 (the game's woman counts as 55 kg, Normal is 68: the tables start from the game's body)
+        if (q == 0 && FitTable.MAPS[female ? 0 : 1][v] == null) return null;
         Object model = worn != null ? worn : RBSHook.variantModelOf(female, v);
         if (model == null) return null;                       // Zombie Bodies mod off: the game's body
         int key = (female ? 0 : 4 * Q) + v * Q + q;
