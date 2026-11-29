@@ -283,12 +283,19 @@ public final class RBSHook {
     }
 
     public static Object afterSkinTransforms(Object player, Object data, Object t) {
+        Fit.pending(Bones.lengthMaps(player, data));          // a body with its own bone lengths: clothes along the limbs
         try {
             Fit.apply(player, data, t);
         } catch (Throwable e) {
             warn("zombie clothes failed: " + e);
         }
         PlayerFit.apply(player, data, t);                     // catches its own errors
+        try {
+            Fit.flushPending(t);                              // what neither of them took (and clears it)
+        } catch (Throwable e) {
+            Fit.pending(null);
+            Bones.outsideError(e);                            // counted: switched off after repeated errors
+        }
         try {
             Limbs.apply(player, data, t);
         } catch (Throwable e) {
@@ -312,6 +319,7 @@ public final class RBSHook {
             } catch (Throwable e) {
                 warn("zombie height failed: " + why(e));
             }
+            GripIK.hold(player);                               // after longer / shorter arms: the left hand on the weapon
             ArmSpread.apply(player);                           // hanging arms out from a heavier body
             HeadLook.update(player);
             GripIK.update(player);                             // the left hand back on a two-handed weapon
@@ -380,6 +388,7 @@ public final class RBSHook {
             } catch (Throwable e) {
                 warn("zombie height (turn) failed: " + why(e));
             }
+            GripIK.hold(player);
             ArmSpread.apply(player);
             HeadLook.reapply(player);
             GripIK.reapply(player);

@@ -38,7 +38,7 @@ final class GripIK {
 
     private static volatile boolean failed, ready;
     private static Method apCharacter, apSkinning, apCount, apModelAt, sdNumBones, sdBoneAt, sdParent;
-    private static Method mStore, mLoad, primaryItem, secondaryItem, isRanged, attacking, aiming;
+    private static Method mStore, mLoad, primaryItem, secondaryItem, isRanged, attacking, aiming, chrDead;
     private static java.lang.reflect.Field fBoneName;
     private static Class<?> playerClass, weaponClass;
 
@@ -142,17 +142,137 @@ final class GripIK {
     private static void pull(Object player, Skel k, State s, float[] pR, float[] pT, float[] hR, float[] hT, float[] m)
             throws Exception {
         float[] goalT = add(pT, apply(pR, s.refT)), goalR = mat3(pR, s.refR);
+        // out of reach (the animation lets go there): fade the pull out rather than point a straight arm at it
+        if (!reach(player, k, goalT, goalR, hR, hT, s.w, 0.98f, 1.10f, m)) return;
+        pulls++;
+        float pullMm = len(sub(goalT, hT)) * s.w;
+        if (pullMm > largestPull) largestPull = pullMm;
+        long now = System.nanoTime();
+        if (now >= summaryAt) {
+            summaryAt = now + 30_000_000_000L;
+            RBSHook.log(String.format(Locale.ROOT, "grip: %d pose(s) kept the left hand on a two-handed weapon so far, largest pull %.3f model units",
+                    pulls, largestPull));
+        }
+    }
+
+    // ---------------- the left hand on the weapon when the arms are longer / shorter ----------------
+
+    /**
+     * A body with bone lengths of its own (Bones) or a taller / shorter character (Height) moves the joints: the weapon
+     * (Prop1) moves with the right hand, and the left hand - on the handle, the fore-end, the pistol's grip in the
+     * animation - went where its own arm took it, off the weapon. So Height leaves here where the left hand was against
+     * Prop1 in the animation's own pose and where Prop1 is now, and right after it the left arm is bent (the same
+     * two-bone IK) so the hand is back at that place against the weapon, turned as the animation turned it. When: a
+     * two-handed weapon (the item in both hands) - a gun always (rifles are carried in both hands), a melee weapon in
+     * the guard stance and while swinging (idling and walking carry it in one hand) - and a one-handed gun while aiming
+     * (the left hand under the grip). Eased in and out; a hand far from the weapon in the animation is left alone, and
+     * a place out of the shorter arm's reach gets the arm pointed at it (fading out further away).
+     */
+    private static final class Held {
+        Object player;
+        final float[] hand = new float[3], prop = new float[3], propNow = new float[3];
+    }
+
+    /** one per thread, filled again for every pose (zombies too: no garbage per pose) */
+    private static final ThreadLocal<Held> HELD = ThreadLocal.withInitial(Held::new);
+    /** player -> {weight, last nanos} */
+    private static final Map<Object, long[]> holdW = Collections.synchronizedMap(new WeakHashMap<>());
+    static final float TAU_HOLD = 0.08f;
+    private static long holds, holdSummaryAt;
+    private static float largestHold;
+
+    /** from Height, for this pose: the left hand (index hand) and Prop1 (index prop) in the animation's pose p, Prop1
+     *  now (q, then up * d) */
+    static void stash(Object player, float[] p, float[] q, int hand, int prop, float[] up, float d) {
+        Held h = HELD.get();
+        h.player = player;
+        for (int c = 0; c < 3; c++) {
+            h.hand[c] = p[hand * 3 + c];
+            h.prop[c] = p[prop * 3 + c];
+            h.propNow[c] = q[prop * 3 + c] + up[c] * d;
+        }
+    }
+
+    /** right after Height: the left hand back on the weapon; never throws */
+    static void hold(Object player) {
+        Held h = HELD.get();
+        boolean mine = h.player == player && player != null;
+        h.player = null;
+        if (!mine || failed || holdFailed) return;
+        try {
+            if (!ready) init();
+            if (failed) return;
+            Object chr = apCharacter.invoke(player);
+            if (chr == null || !playerClass.isInstance(chr)) return;        // UI previews, the character screen, corpses
+            if (chrDead != null && (Boolean) chrDead.invoke(chr)) {         // dying / dead: the fall is left to the game
+                holdW.remove(player);
+                return;
+            }
+            boolean grip = false;
+            Object item = primaryItem.invoke(chr);
+            if (item != null && weaponClass.isInstance(item)) {
+                boolean both = item == secondaryItem.invoke(chr), ranged = (Boolean) isRanged.invoke(item);
+                boolean aim = (Boolean) aiming.invoke(chr), swing = (Boolean) attacking.invoke(chr);
+                grip = both ? ranged || aim || swing : ranged && aim;
+            }
+            long now = System.nanoTime();
+            long[] st = holdW.get(player);
+            float w = st == null ? 0f : Float.intBitsToFloat((int) st[0]);
+            float dt = st == null ? 0f : Math.min(Math.max((now - st[1]) / 1e9f, 0f), 0.1f);
+            float goal = grip ? 1f : 0f;
+            w += (goal - w) * (st == null && grip ? 1f : 1f - (float) Math.exp(-dt / TAU_HOLD));
+            if (w < 1e-3f) w = 0f;
+            holdW.put(player, new long[]{ Float.floatToIntBits(w), now });
+            if (w == 0f) return;
+            Object data = apSkinning.invoke(player);
+            if (data == null) return;
+            Skel k = skelFor(data);
+            if (!k.ok || (Integer) apCount.invoke(player) != k.n) return;
+            float[] m = M.get();
+            float[][] hand = rt(player, k.hand, m);
+            float[] goalT = add(h.hand, sub(h.propNow, h.prop));
+            if (!Bones.finite(goalT) || !Bones.finite(hand[1])) return;
+            // a hand far from the weapon in the animation (the arm hanging, the weapon held in one hand): left alone
+            float[] S = pos(player, k.upper, m), E = pos(player, k.fore, m);
+            float arm = len(sub(E, S)) + len(sub(hand[1], E));
+            float rel = len(sub(h.hand, h.prop)) / Math.max(arm, 1e-5f);
+            w *= 1f - smoothstep(1.0f, 1.2f, rel);
+            if (w < 1e-3f) return;
+            float gap = len(sub(goalT, hand[1]));
+            if (gap < 2e-4f) return;                              // already there (the arms as the game's)
+            if (!reach(player, k, goalT, hand[0], hand[0], hand[1], w, 1.08f, 1.30f, m)) return;
+            holds++;
+            if (gap * w > largestHold) largestHold = gap * w;
+            if (now >= holdSummaryAt) {
+                holdSummaryAt = now + 60_000_000_000L;
+                RBSHook.log(String.format(Locale.ROOT, "grip: %d pose(s) kept the left hand on the weapon with the arms longer / shorter so far, largest move %.1f cm",
+                        holds, largestHold * Bones.CM));
+            }
+        } catch (Throwable t) {
+            if (++holdErrors >= 30) {
+                holdFailed = true;                                 // only this part: the swing grip goes on
+                RBSHook.warn("grip (arm lengths) switched off after repeated errors, the left hand is left to the animation: " + t);
+            } else if (holdErrors <= 3) RBSHook.warn("grip (arm lengths) skipped a pose: " + t);
+        }
+    }
+
+    private static volatile boolean holdFailed;
+    private static int holdErrors;
+
+    /** the two-bone IK: the left hand to goalT turned to goalR, by w0 (less where goalT is from..to times the arm's
+     *  length from the shoulder); false when nothing moved */
+    private static boolean reach(Object player, Skel k, float[] goalT, float[] goalR, float[] hR, float[] hT, float w0,
+                                 float from, float to, float[] m) throws Exception {
         float[] S = pos(player, k.upper, m), E = pos(player, k.fore, m), W = hT;
         float a = len(sub(E, S)), b = len(sub(W, E));
-        // out of reach (the animation lets go there): fade the pull out rather than point a straight arm at it
         float far = len(sub(goalT, S)) / Math.max(a + b, 1e-5f);
-        float w = s.w * (1f - smoothstep(0.98f, 1.10f, far));
-        if (w < 1e-3f) return;
+        float w = w0 * (1f - smoothstep(from, to, far));
+        if (w < 1e-3f) return false;
         float[] target = add(hT, mul(sub(goalT, hT), w));
         float[] wantR = mat3(scaled(mat3(goalR, tr(hR)), w), hR);
         float[] dv = sub(target, S);
         float d0 = len(dv);
-        if (a < 1e-5f || b < 1e-5f || d0 < 1e-5f) return;
+        if (a < 1e-5f || b < 1e-5f || d0 < 1e-5f) return false;
         float[] n = mul(dv, 1f / d0);
         float d = Math.min(Math.max(d0, Math.abs(a - b) + 1e-4f), a + b - 1e-4f);
         float cosA = Math.min(Math.max((a * a + d * d - b * b) / (2f * a * d), -1f), 1f);
@@ -161,6 +281,7 @@ final class GripIK {
         float[] bend = norm(sub(pole, mul(n, dot(pole, n))));          // the way the animation bends the elbow
         if (bend == null) bend = perpendicular(n);
         float[] E2 = add(S, add(mul(n, a * cosA), mul(bend, a * sinA)));
+        if (!Bones.finite(E2) || !Bones.finite(target) || !Bones.finite(wantR)) return false;   // never a broken arm
         rotate(player, k.upperTree, fromTo(norm(sub(E, S)), norm(sub(E2, S))), S, m);
         float[] E1 = pos(player, k.fore, m), W1 = pos(player, k.hand, m);
         float[] reach = add(S, mul(n, d));
@@ -168,15 +289,7 @@ final class GripIK {
         if (dirW != null && dirT != null) rotate(player, k.foreTree, fromTo(dirW, dirT), E1, m);
         float[][] h2 = rt(player, k.hand, m);
         rotate(player, k.handTree, mat3(wantR, tr(h2[0])), h2[1], m);
-        pulls++;
-        float pullMm = len(sub(goalT, hT)) * w;
-        if (pullMm > largestPull) largestPull = pullMm;
-        long now = System.nanoTime();
-        if (now >= summaryAt) {
-            summaryAt = now + 30_000_000_000L;
-            RBSHook.log(String.format(Locale.ROOT, "grip: %d pose(s) kept the left hand on a two-handed weapon so far, largest pull %.3f model units",
-                    pulls, largestPull));
-        }
+        return true;
     }
 
     // ---------------- bones ----------------
@@ -415,6 +528,11 @@ final class GripIK {
             secondaryItem = igc.getMethod("getSecondaryHandItem");
             attacking = igc.getMethod("isPerformingAttackAnimation");
             aiming = playerClass.getMethod("isAiming");
+            try {
+                chrDead = igc.getMethod("isDead");
+            } catch (Throwable t) {
+                chrDead = null;                                   // not there: no check (the rest still works)
+            }
             weaponClass = Class.forName("zombie.inventory.types.HandWeapon", false, igc.getClassLoader());
             isRanged = weaponClass.getMethod("isRanged");
             ready = true;

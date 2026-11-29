@@ -133,6 +133,12 @@ final class PlayerFit {
         return t != null && (t[0] != null || t[1] != null);
     }
 
+    /** Tomb's body worn by this sex (0 women, 1 men): its clothes are fitted Tomb's way (Bones leaves it alone) */
+    static boolean tombFor(int sex) {
+        float[][][][] t = tomb;
+        return t != null && sex >= 0 && sex < t.length && t[sex] != null;
+    }
+
     /** this piece keeps its fit: made for the body worn */
     private static boolean madeForBody(String path, int sex) {
         if (path == null) return false;

@@ -1,12 +1,12 @@
 package rbs;
 
 /**
- * Room in clothes (allowance.py, 2026-11-20): per sex, region (belly, waist, hips, butt, thighs, calves, chest, back, arms) and bone (FitTable.BONES),
+ * Room in clothes (allowance.py, 2026-11-20): per sex, region (belly, waist, hips, butt, thighs, calves, chest, back, arms, shoulders, sides, neck) and bone (FitTable.BONES),
  * the change of the bind-space map per 1 cm of room (3 rows: three numbers and a translation each), or null.
  * Sized on the game's bodies so the skin's surface there moves out by 1 cm. Generated, do not edit.
  */
 final class Allowance {
-    static final String[] REGIONS = { "belly", "waist", "hips", "butt", "thighs", "calves", "chest", "back", "arms" };
+    static final String[] REGIONS = { "belly", "waist", "hips", "butt", "thighs", "calves", "chest", "back", "arms", "shoulders", "sides", "neck" };
 
     static final float[][][][] PER_CM = {
         {   // Female
@@ -154,6 +154,54 @@ final class Allowance {
                 null,   // Bip01_L_Calf
                 null,   // Bip01_R_Calf
             },
+            {   // shoulders
+                null,   // Bip01_Pelvis
+                null,   // Bip01_Spine
+                null,   // Bip01_Spine1
+                null,   // Bip01_Neck
+                { 0.000000f, 0.000001f, 0.000000f, -0.000000f, 0.000001f, 0.285528f, -0.000000f, -0.219158f, 0.000000f, -0.000000f, 0.285528f, -0.011140f },   // Bip01_L_Clavicle
+                { 0.000000f, -0.000001f, -0.000002f, 0.000000f, -0.000001f, 0.285528f, -0.000000f, -0.219158f, -0.000002f, -0.000000f, 0.285528f, -0.011140f },   // Bip01_R_Clavicle
+                null,   // Bip01_L_UpperArm
+                null,   // Bip01_R_UpperArm
+                null,   // Bip01_L_Forearm
+                null,   // Bip01_R_Forearm
+                null,   // Bip01_L_Thigh
+                null,   // Bip01_R_Thigh
+                null,   // Bip01_L_Calf
+                null,   // Bip01_R_Calf
+            },
+            {   // sides
+                null,   // Bip01_Pelvis
+                null,   // Bip01_Spine
+                { 0.073358f, 0.000000f, 0.000000f, -0.000000f, 0.000000f, 0.000000f, 0.000000f, 0.000000f, 0.000000f, 0.000000f, 0.000000f, 0.000000f },   // Bip01_Spine1
+                null,   // Bip01_Neck
+                null,   // Bip01_L_Clavicle
+                null,   // Bip01_R_Clavicle
+                null,   // Bip01_L_UpperArm
+                null,   // Bip01_R_UpperArm
+                null,   // Bip01_L_Forearm
+                null,   // Bip01_R_Forearm
+                null,   // Bip01_L_Thigh
+                null,   // Bip01_R_Thigh
+                null,   // Bip01_L_Calf
+                null,   // Bip01_R_Calf
+            },
+            {   // neck
+                null,   // Bip01_Pelvis
+                null,   // Bip01_Spine
+                null,   // Bip01_Spine1
+                { 0.479333f, -0.000003f, 0.000001f, 0.000002f, -0.000003f, 0.029800f, 0.115741f, -0.028121f, 0.000001f, 0.115741f, 0.449533f, -0.109222f },   // Bip01_Neck
+                null,   // Bip01_L_Clavicle
+                null,   // Bip01_R_Clavicle
+                null,   // Bip01_L_UpperArm
+                null,   // Bip01_R_UpperArm
+                null,   // Bip01_L_Forearm
+                null,   // Bip01_R_Forearm
+                null,   // Bip01_L_Thigh
+                null,   // Bip01_R_Thigh
+                null,   // Bip01_L_Calf
+                null,   // Bip01_R_Calf
+            },
         },
         {   // Male
             {   // belly
@@ -295,6 +343,54 @@ final class Allowance {
                 { 0.002621f, -0.013192f, 0.011731f, 0.009953f, -0.013192f, 0.120053f, 0.001302f, -0.093553f, 0.011731f, 0.001302f, 0.120359f, -0.004327f },   // Bip01_R_UpperArm
                 { 0.004531f, 0.020772f, 0.016986f, -0.017579f, 0.020772f, 0.160703f, -0.002221f, -0.125770f, 0.016986f, -0.002221f, 0.161603f, -0.010628f },   // Bip01_L_Forearm
                 { 0.004532f, -0.020772f, -0.016986f, 0.017578f, -0.020772f, 0.160700f, -0.002221f, -0.125767f, -0.016986f, -0.002221f, 0.161599f, -0.010628f },   // Bip01_R_Forearm
+                null,   // Bip01_L_Thigh
+                null,   // Bip01_R_Thigh
+                null,   // Bip01_L_Calf
+                null,   // Bip01_R_Calf
+            },
+            {   // shoulders
+                null,   // Bip01_Pelvis
+                null,   // Bip01_Spine
+                null,   // Bip01_Spine1
+                null,   // Bip01_Neck
+                { 0.000000f, -0.000000f, 0.000001f, 0.000000f, -0.000000f, 0.231587f, 0.000000f, -0.177756f, 0.000001f, 0.000000f, 0.231587f, -0.008725f },   // Bip01_L_Clavicle
+                { 0.000000f, 0.000002f, -0.000002f, -0.000001f, 0.000002f, 0.231588f, 0.000000f, -0.177757f, -0.000002f, 0.000000f, 0.231588f, -0.008725f },   // Bip01_R_Clavicle
+                null,   // Bip01_L_UpperArm
+                null,   // Bip01_R_UpperArm
+                null,   // Bip01_L_Forearm
+                null,   // Bip01_R_Forearm
+                null,   // Bip01_L_Thigh
+                null,   // Bip01_R_Thigh
+                null,   // Bip01_L_Calf
+                null,   // Bip01_R_Calf
+            },
+            {   // sides
+                null,   // Bip01_Pelvis
+                null,   // Bip01_Spine
+                { 0.054791f, 0.000000f, 0.000000f, -0.000000f, 0.000000f, 0.000000f, 0.000000f, 0.000000f, 0.000000f, 0.000000f, 0.000000f, 0.000000f },   // Bip01_Spine1
+                null,   // Bip01_Neck
+                null,   // Bip01_L_Clavicle
+                null,   // Bip01_R_Clavicle
+                null,   // Bip01_L_UpperArm
+                null,   // Bip01_R_UpperArm
+                null,   // Bip01_L_Forearm
+                null,   // Bip01_R_Forearm
+                null,   // Bip01_L_Thigh
+                null,   // Bip01_R_Thigh
+                null,   // Bip01_L_Calf
+                null,   // Bip01_R_Calf
+            },
+            {   // neck
+                null,   // Bip01_Pelvis
+                null,   // Bip01_Spine
+                null,   // Bip01_Spine1
+                { 0.269056f, -0.000002f, 0.000000f, 0.000001f, -0.000002f, 0.016726f, 0.064966f, -0.015697f, 0.000000f, 0.064966f, 0.252329f, -0.060967f },   // Bip01_Neck
+                null,   // Bip01_L_Clavicle
+                null,   // Bip01_R_Clavicle
+                null,   // Bip01_L_UpperArm
+                null,   // Bip01_R_UpperArm
+                null,   // Bip01_L_Forearm
+                null,   // Bip01_R_Forearm
                 null,   // Bip01_L_Thigh
                 null,   // Bip01_R_Thigh
                 null,   // Bip01_L_Calf

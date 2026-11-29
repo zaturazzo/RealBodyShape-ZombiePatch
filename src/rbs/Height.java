@@ -69,7 +69,7 @@ final class Height {
 
     private static int diag;
     private static long drawn, summaryAt, again, offSegs;
-    private static boolean againSaid, offSaid;
+    private static boolean againSaid, offSaid, nanSaid;
     private static double minK = 9, maxK = 0;
 
     private Height() {}
@@ -79,7 +79,7 @@ final class Height {
         int[] parent;
         /** the segment parent -> bone gets longer / shorter (false: head, hands, feet, root, props, skirt bones) */
         boolean[] scaled;
-        int head = -1, lFoot = -1, rFoot = -1, lHand = -1, rHand = -1;
+        int head = -1, lFoot = -1, rFoot = -1, lHand = -1, rHand = -1, prop1 = -1, prop2 = -1;
         int[] props = new int[0];
         /** model-space up (from the bind pose: feet -> head) */
         float[] up;
@@ -110,29 +110,62 @@ final class Height {
 
     // ---------------- hook (called from RBSHook after UpdateSkinTransforms / transformRootChildBones) ----------------
 
+    /** the height each AnimationPlayer's pose got last (Bones.lengthMaps lengthens the pieces between the joints by it) */
+    private static final Map<Object, Float> lastK = Collections.synchronizedMap(new WeakHashMap<>());
+
+    static float kNow(Object player) {
+        Float k = player == null ? null : lastK.get(player);
+        return k == null ? 1f : k;
+    }
+
     static void apply(Object player) throws Exception {
-        if (failed || player == null) return;
-        loadConfig();
-        if (!enabled || spread <= 0) return;
-        if (!ready) init();
-        if (failed) return;
-        if (!RBSHook.zombiesEnabled()) return;
-        double k = factorFor(player);
-        if (Math.abs(k - 1) < 0.002) return;
-        Object data = apSkinning.invoke(player);
-        if (data == null) return;
-        Skel s = skelFor(data);
-        if (!s.ok) return;
-        int n = (Integer) apCount.invoke(player);
-        if (n != s.n) return;
-        if (!stretch(player, s, n, (float) k, poseOf(player, n))) {
-            summary();
-            return;
+        float k;
+        try {
+            k = applyK(player);
+        } catch (Exception e) {
+            lastK.remove(player);
+            throw e;
         }
-        drawn++;
-        if (k < minK) minK = k;
-        if (k > maxK) maxK = k;
+        if (Float.isNaN(k)) return;                              // left as it was: the pose still holds the last height
+        if (k == 1f) lastK.remove(player);
+        else lastK.put(player, k);
+    }
+
+    /** the height the pose got now (1 = as the game), NaN when it was left as it was (not rebuilt since) */
+    private static float applyK(Object player) throws Exception {
+        if (failed || player == null) return 1f;
+        loadConfig();
+        boolean heights = enabled && spread > 0;
+        Bones.Info own = Bones.infoFor(player);              // a body with its own bone lengths (Bones), or null
+        if (!ready) init();
+        if (failed) return 1f;
+        // a player's own height (Options > Mods > Real Body Shape > Height, 2026-11-29): whatever the zombie heights
+        Object chr = apCharacter.invoke(player);
+        boolean isPlayer = chr != null && playerClass != null && playerClass.isInstance(chr);
+        if (!heights && own == null && !isPlayer) return 1f;
+        double k = isPlayer ? playerHeight(chr) : heights && RBSHook.zombiesEnabled() ? factorFor(player) : 1;
+        boolean tall = Math.abs(k - 1) >= 0.002;
+        if (!tall && own == null) return 1f;
+        Object data = apSkinning.invoke(player);
+        if (data == null) return 1f;
+        Skel s = skelFor(data);
+        if (!s.ok) return 1f;
+        int n = (Integer) apCount.invoke(player);
+        if (n != s.n) return 1f;
+        if (own != null && own.n != n) own = null;
+        if (!tall && own == null) return 1f;
+        if (!stretch(player, s, n, tall ? (float) k : 1f, own == null ? null : own.delta, poseOf(player, n))) {
+            summary();
+            return Float.NaN;
+        }
+        if (own != null) Bones.posedOne();
+        if (tall) {
+            drawn++;
+            if (k < minK) minK = k;
+            if (k > maxK) maxK = k;
+        }
         summary();
+        return tall ? (float) k : 1f;
     }
 
     private static Pose poseOf(Object player, int n) {
@@ -144,8 +177,9 @@ final class Height {
         return ps;
     }
 
-    /** false when the pose is left as it is: it still holds what was written into it last time (not rebuilt since) */
-    private static boolean stretch(Object player, Skel s, int n, float k, Pose ps) throws Exception {
+    /** false when the pose is left as it is: it still holds what was written into it last time (not rebuilt since).
+     *  delta (n * 3, or null): each joint's move from its offset in the animation, in its parent's frame (Bones) */
+    private static boolean stretch(Object player, Skel s, int n, float k, float[] delta, Pose ps) throws Exception {
         Work w = WORK.get();
         w.size(n);
         for (int i = 0; i < n; i++) {
@@ -185,14 +219,32 @@ final class Height {
                 continue;
             }
             float f = 1f;
-            if (s.scaled[i]) {
+            if (s.scaled[i] && k != 1f) {
                 f = k;
                 if (len != null && Math.abs((float) Math.sqrt(dist2(p, i, a)) / len[i] - 1f) > OFF) {
                     f = 1f;                                      // already longer or shorter: stays as it is
                     off++;
                 }
             }
-            for (int c = 0; c < 3; c++) q[i * 3 + c] = q[a * 3 + c] + f * (p[i * 3 + c] - p[a * 3 + c]);
+            float dx = p[i * 3] - p[a * 3], dy = p[i * 3 + 1] - p[a * 3 + 1], dz = p[i * 3 + 2] - p[a * 3 + 2];
+            if (delta != null) {
+                float ex = delta[i * 3], ey = delta[i * 3 + 1], ez = delta[i * 3 + 2];
+                if (ex != 0f || ey != 0f || ez != 0f) {
+                    float[] ma = w.m[a];                         // the parent's axes in model space: its rotation's columns
+                    if (cv) {
+                        dx += ma[0] * ex + ma[4] * ey + ma[8] * ez;
+                        dy += ma[1] * ex + ma[5] * ey + ma[9] * ez;
+                        dz += ma[2] * ex + ma[6] * ey + ma[10] * ez;
+                    } else {
+                        dx += ma[0] * ex + ma[1] * ey + ma[2] * ez;
+                        dy += ma[4] * ex + ma[5] * ey + ma[6] * ez;
+                        dz += ma[8] * ex + ma[9] * ey + ma[10] * ez;
+                    }
+                }
+            }
+            q[i * 3] = q[a * 3] + f * dx;
+            q[i * 3 + 1] = q[a * 3 + 1] + f * dy;
+            q[i * 3 + 2] = q[a * 3 + 2] + f * dz;
         }
         if (off > 0) {
             offSegs += off;
@@ -202,9 +254,11 @@ final class Height {
                         + " skeleton's own: left at their length, not stretched again. Called from: " + caller());
             }
         }
-        // prop bones hang from the root, not the hand: move each with the hand it is closest to
+        // prop bones hang from the root, not the hand: Prop1 (what the right hand holds) moves with the right hand, Prop2
+        // with the left, any other with the hand it is closest to (by nearness the guard stance of a bat, the left hand
+        // nearer to Prop1, made the weapon follow the left hand - GripIK.hold brings the other hand back to it)
         for (int j : s.props) {
-            int h = nearest(p, j, s.lHand, s.rHand);
+            int h = j == s.prop1 && s.rHand >= 0 ? s.rHand : j == s.prop2 && s.lHand >= 0 ? s.lHand : nearest(p, j, s.lHand, s.rHand);
             if (h < 0) continue;
             for (int c = 0; c < 3; c++) q[j * 3 + c] = p[j * 3 + c] + (q[h * 3 + c] - p[h * 3 + c]);
         }
@@ -213,6 +267,18 @@ final class Height {
         float lowBefore = Math.min(dot(p, s.lFoot, up), dot(p, s.rFoot, up));
         float lowAfter = Math.min(dot(q, s.lFoot, up), dot(q, s.rFoot, up));
         float d = lowBefore - lowAfter;
+        // numbers that are not numbers (an odd skeleton, a pose half made) are never written: the pose stays the game's
+        boolean fine = Float.isFinite(d);
+        for (int i = 0; fine && i < n * 3; i++) fine = Float.isFinite(q[i]);
+        if (!fine) {
+            if (!nanSaid) {
+                nanSaid = true;
+                RBSHook.log("height / bones: a pose gave numbers that are not finite - left as the game made it. Called from: " + caller());
+            }
+            return false;
+        }
+        // where the left hand was against the weapon in the animation, and where the weapon is now (GripIK.hold)
+        if (s.prop1 >= 0 && s.lHand >= 0) GripIK.stash(player, p, q, s.lHand, s.prop1, up, d);
         float[] out = new float[n * 3];
         Arrays.fill(out, Float.NaN);
         ps.out = out;                                            // filled as written: a write that fails stays NaN
@@ -286,6 +352,27 @@ final class Height {
     }
 
     // ---------------- who gets which height ----------------
+
+    /** the player's ModData: 1 = as the game (RealBodyShapeStyle.lua writeHeight; sliders -10 .. +10 %) */
+    static final String PLAYER_KEY = "RBS_PlayerHeight";
+    static final double PLAYER_MIN = 0.85, PLAYER_MAX = 1.15;
+    private static Class<?> playerClass;
+    private static boolean playerSaid;
+
+    /** a player's height from its ModData (read again every 2 s), 1 when it has none or a value out of range */
+    static double playerHeight(Object chr) {
+        long now = System.nanoTime();
+        long[] e = byChar.get(chr);
+        if (e != null && now < e[1]) return Double.longBitsToDouble(e[0]);
+        double v = RBSHook.modDataNumber(chr, PLAYER_KEY);
+        double k = v >= PLAYER_MIN && v <= PLAYER_MAX ? v : 1;
+        byChar.put(chr, new long[]{ Double.doubleToLongBits(k), now + 2_000_000_000L });
+        if (Math.abs(k - 1) >= 0.002 && !playerSaid) {
+            playerSaid = true;
+            RBSHook.log(String.format(Locale.ROOT, "height: a player x%.3f (its own, from the Options)", k));
+        }
+        return k;
+    }
 
     static double factorFor(Object player) throws Exception {
         Object chr = apCharacter.invoke(player);
@@ -424,6 +511,8 @@ final class Height {
             else if (nm.endsWith("_l_hand")) s.lHand = i;
             else if (nm.endsWith("_r_hand")) s.rHand = i;
             if (nm.contains("prop")) props.add(i);
+            if (nm.endsWith("_prop1")) s.prop1 = i;
+            else if (nm.endsWith("_prop2")) s.prop2 = i;
             s.scaled[i] = s.parent[i] >= 0 && s.parent[i] < n && scales(nm, names[s.parent[i]]);
         }
         s.props = props.stream().mapToInt(Integer::intValue).toArray();
@@ -529,6 +618,11 @@ final class Height {
             mLoad = m4.getMethod("load", FloatBuffer.class);
             mInvert = m4.getMethod("invert", m4, m4);
             matrixCtor = m4.getConstructor();
+            try {
+                playerClass = Class.forName("zombie.characters.IsoPlayer", false, cl);
+            } catch (Throwable t) {
+                playerClass = null;                               // no players' heights then (zombies' go on)
+            }
             ready = true;
             RBSHook.log(String.format(Locale.ROOT, "height ready - zombies x%.2f .. x%.2f (legs, trunk, neck, arms; head, hands, feet keep their size)", 1 - spread, 1 + spread));
         } catch (Throwable t) {

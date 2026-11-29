@@ -120,9 +120,57 @@ final class Fit {
         return false;
     }
 
+    /**
+     * The piece being drawn on this thread also needs the maps of a body with its own bone lengths (Bones.lengthMaps):
+     * the next applyMaps here takes them after its own (so the piece is written once a pose, and the guard below still
+     * tells our matrices from fresh ones); flushPending writes them alone when nothing else did.
+     */
+    private static final ThreadLocal<float[][]> PENDING = new ThreadLocal<>();
+
+    static void pending(float[][] maps) {
+        if (maps == null) PENDING.remove();
+        else PENDING.set(maps);
+    }
+
+    static void flushPending(Object t) throws Exception {
+        float[][] maps = PENDING.get();
+        if (maps == null) return;
+        PENDING.remove();
+        if (t == null || !ensureReady() || !ensureLayout(t)) return;
+        applyMaps(t, maps);
+    }
+
+    /** a's maps joined with b's, kept while both are the same arrays (both cached by their makers): every zombie of
+     *  some height has its clothes' maps joined each pose, without a new array each time */
+    private static final Map<float[][], Object[]> JOINED = Collections.synchronizedMap(new WeakHashMap<>());
+
+    private static float[][] joinedCached(float[][] a, float[][] b) {
+        Object[] e = JOINED.get(a);
+        if (e != null && e[0] == b) return (float[][]) e[1];
+        float[][] r = joined(a, b);
+        JOINED.put(a, new Object[]{ b, r });
+        return r;
+    }
+
+    /** maps a then b (either may be null) */
+    private static float[][] joined(float[][] a, float[][] b) {
+        int n = Math.max(a.length, b.length);
+        float[][] out = new float[n][];
+        for (int i = 0; i < n; i++) {
+            float[] x = i < a.length ? a[i] : null, y = i < b.length ? b[i] : null;
+            out[i] = x == null ? y : y == null ? x : then(x, y);
+        }
+        return out;
+    }
+
     /** multiplies maps[i] (bind-space affine, 12 floats) into skin matrix i of the transforms array t, once per pose:
      *  matrices still holding what was written last time are left alone. Also used for the player (PlayerFit) */
     static boolean applyMaps(Object t, float[][] maps) throws Exception {
+        float[][] extra = PENDING.get();
+        if (extra != null) {
+            PENDING.remove();
+            maps = joinedCached(maps, extra);                  // the piece's own maps (in its bind pose) first
+        }
         Object[] tr = (Object[]) t;
         int n = Math.min(tr.length, maps.length);
         boolean wrote = false;
