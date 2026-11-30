@@ -526,6 +526,50 @@ public final class RBSHook {
 
     public static void afterMeshLoadedX(Object mesh) {
         KeepSkeleton.after(mesh);
+        try {
+            SeamlessReload.loaded(mesh);            // a stand-in of ours loaded: the real mesh takes its buffer
+        } catch (Throwable t) {
+            warn("model swap after a load: " + t);  // never into the game's loader
+        }
+    }
+
+    // ---------------- AssetManager.reload(asset, params) ----------------
+    // a model file of ours reloaded during play is swapped in whole instead of emptied first (see SeamlessReload)
+    public static void assetReload(Object mgr, Object asset, Object params) {
+        if (zbActive() || !swapInstead(mgr, asset, params)) call(origReload(mgr), mgr, asset, params);
+    }
+
+    /** the ZombieBuddy copy: true = done here, the game's reload is skipped */
+    public static boolean beforeAssetReload(Object mgr, Object asset, Object params) {
+        return swapInstead(mgr, asset, params);
+    }
+
+    /** any failure in there: false, the game's own reload runs */
+    private static boolean swapInstead(Object mgr, Object asset, Object params) {
+        try {
+            return SeamlessReload.reload(mgr, asset, params);
+        } catch (Throwable t) {
+            warn("model swap: " + t);
+            return false;
+        }
+    }
+
+    private static Method origReload;
+
+    private static Method origReload(Object mgr) {
+        Method o = origReload;
+        if (o == null) {
+            try {
+                ClassLoader cl = mgr.getClass().getClassLoader();
+                Class<?> am = Class.forName("zombie.asset.AssetManager", false, cl);
+                o = am.getMethod(RBSAgent.RENAMED_RELOAD, Class.forName("zombie.asset.Asset", false, cl),
+                        Class.forName("zombie.asset.AssetManager$AssetParams", false, cl));
+            } catch (ReflectiveOperationException e) {
+                throw new IllegalStateException("RBS hook: original AssetManager.reload missing", e);
+            }
+            origReload = o;
+        }
+        return o;
     }
 
     private static Method origLoadedX;

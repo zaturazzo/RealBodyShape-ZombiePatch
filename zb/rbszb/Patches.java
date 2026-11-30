@@ -130,6 +130,21 @@ public final class Patches {
     }
 
     /**
+     * A model file of ours reloaded during play: loaded into a stand-in and swapped in whole, never emptied first
+     * (SeamlessReload; the character blinked for a few frames on each rebuild). true from enter = the game's reload is
+     * skipped (skipOn: Byte Buddy's OnNonDefaultValue).
+     */
+    @Patch(className = "zombie.asset.AssetManager", methodName = "reload", strictMatch = true)
+    public static class AssetReload {
+        @Patch.OnEnter(skipOn = true)
+        public static boolean enter(@Patch.This Object mgr, @Patch.Argument(0) zombie.asset.Asset asset,
+                                    @Patch.Argument(1) zombie.asset.AssetManager.AssetParams params) {
+            RBSHook.zbMark();
+            return RBSHook.beforeAssetReload(mgr, asset, params);
+        }
+    }
+
+    /**
      * Not the game's: Project Viewpoint (another ZombieBuddy mod) reading one of its shader files - its model.vert gets
      * our soft body (ViewpointShader). Without Viewpoint the class never loads and this does nothing.
      */

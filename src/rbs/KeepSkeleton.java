@@ -126,6 +126,12 @@ final class KeepSkeleton {
         }
     }
 
+    /** two SkinningData of a mesh with the same bones, parents and bind poses (SeamlessReload) */
+    static boolean sameSkeletonOf(Object mesh, Object a, Object b) throws Exception {
+        init(mesh);
+        return sameSkeleton(a, b);
+    }
+
     private static boolean sameSkeleton(Object old, Object fresh) throws IllegalAccessException {
         if (!fHier.get(old).equals(fHier.get(fresh))) return false;
         if (!fIdx.get(old).equals(fIdx.get(fresh))) return false;
