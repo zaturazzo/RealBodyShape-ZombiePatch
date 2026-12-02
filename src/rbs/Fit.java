@@ -205,7 +205,11 @@ final class Fit {
             if (RBSHook.isLiveZombie(chr)) {
                 if (RBSHook.zombiesEnabled() && RBSHook.wearsVariant(chr)) r = describeLive(chr);
             } else if (Others.wearsVariant(chr)) {
-                r = describe(Others.isFemale(chr), Others.variant(chr), 0, null, "player");
+                // the body it really draws (a mod's person: the HD add-on's when there): the body is told from its clothes by it
+                boolean female = Others.isFemale(chr);
+                int v = Others.variant(chr);
+                r = describe(female, v, 0, RBSHook.otherVariantModel(chr, female, v),
+                        Others.isNpcPerson(chr) ? "person of another mod" : "player");
             }
             byChar.put(chr, r == null ? new Object[]{ NONE, 0, now + 2_000_000_000L } : new Object[]{ r[0], r[1], now + 2_000_000_000L });
             return r;
@@ -215,7 +219,13 @@ final class Fit {
         if (visual == null) return null;
         if (!RBSHook.isZombieVisual(visual)) {
             Object[] p = NpcHeads.previewOf(visual);            // a UI preview of another mod's NPC: its body's fit
-            return p == null ? null : describe((Boolean) p[0], (Integer) p[1], 0, null, "NPC preview");
+            if (p != null) return describe((Boolean) p[0], (Integer) p[1], 0, null, "NPC preview");
+            // the corpse (or a preview) of another mod's person: the body it wore alive
+            Object[] o = Others.looksOf(visual);
+            if (o == null) return null;
+            boolean female = (Boolean) o[0];
+            int v = (Integer) o[1];
+            return describe(female, v, 0, RBSHook.wornVariantModel(female, v), "corpse of another mod's person");
         }
         if (!RBSHook.wearsVariant(visual)) return null;
         return describe(visual);

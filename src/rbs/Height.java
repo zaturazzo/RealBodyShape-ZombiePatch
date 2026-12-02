@@ -142,8 +142,9 @@ final class Height {
         // a player's own height (Options > Mods > Real Body Shape > Height, 2026-11-29): whatever the zombie heights
         Object chr = apCharacter.invoke(player);
         boolean isPlayer = chr != null && playerClass != null && playerClass.isInstance(chr);
-        if (!heights && own == null && !isPlayer) return 1f;
-        double k = isPlayer ? playerHeight(chr) : heights && RBSHook.zombiesEnabled() ? factorFor(player) : 1;
+        // zombie heights off (sandbox 0): still the height a mod chose for its NPC (RealBodyShape.npcSetHeight) - Gab,
+        // Steam discussion 2026-12-02: the height command did nothing with the heights at 0, the rest worked
+        double k = isPlayer ? playerHeight(chr) : RBSHook.zombiesEnabled() ? factorFor(player, heights) : 1;
         boolean tall = Math.abs(k - 1) >= 0.002;
         if (!tall && own == null) return 1f;
         Object data = apSkinning.invoke(player);
@@ -374,14 +375,17 @@ final class Height {
         return k;
     }
 
-    static double factorFor(Object player) throws Exception {
+    /** roll: zombie heights on (each zombie its own); off, every zombie stays x1 but an NPC whose height a mod chose */
+    static double factorFor(Object player, boolean roll) throws Exception {
         Object chr = apCharacter.invoke(player);
         if (chr != null) {
             long now = System.nanoTime();
             long[] e = byChar.get(chr);
             if (e != null && now < e[1]) return Double.longBitsToDouble(e[0]);
             double k = 1;
-            if (RBSHook.isLiveZombie(chr)) {
+            if (!roll) {
+                k = chosenNpcHeight(chr);
+            } else if (RBSHook.isLiveZombie(chr)) {
                 Object visual = RBSHook.visualOf(chr);
                 if (visual != null) {
                     // another mod's NPC / companion: the height it got when first seen (the usual roll), remembered by
@@ -416,8 +420,29 @@ final class Height {
         }
         int hash = RBSHook.visualHash(visual);
         Double npc = npcByLooks.get(hash);
-        return npc != null ? npc : factorOf(hash);
+        return npc != null ? npc : roll ? factorOf(hash) : 1;
     }
+
+    /** zombie heights off: a live NPC's height chosen by its mod (RBS_HeightSet, 0.5..1.5), else 1. Only a chosen one is
+     *  written back as RBS_Height and remembered for its corpse and preview: x1 here is no height of its own */
+    private static double chosenNpcHeight(Object chr) throws Exception {
+        if (!RBSHook.isLiveZombie(chr) || !RBSHook.isNpc(chr)) return 1;
+        double set = RBSHook.modDataNumber(chr, HEIGHT_SET_KEY);
+        if (!(set >= 0.5 && set <= 1.5)) return 1;
+        RBSHook.setModDataNumber(chr, HEIGHT_KEY, Math.round(set * 10000) / 10000.0);
+        Object visual = RBSHook.visualOf(chr);
+        if (visual != null) {
+            npcByLooks.put(RBSHook.visualHash(visual), set);
+            NpcHeads.noteHeight(visual, set);
+        }
+        if (!chosenSaid) {
+            chosenSaid = true;
+            RBSHook.log(String.format(Locale.ROOT, "height: another mod's NPC x%.3f - chosen for it (zombie heights are off)", set));
+        }
+        return set;
+    }
+
+    private static boolean chosenSaid;
 
     /** the heights of other mods' NPCs, kept between sessions: ~/Zomboid/Lua/RealBodyShape_npc_heights.txt, one line
      *  "&lt;npcHash&gt;=&lt;factor&gt;" each (a companion keeps the height it had the first time; the file can be deleted) */
@@ -636,7 +661,7 @@ final class Height {
         if (now < cfgNextCheck) return;
         cfgNextCheck = now + 5_000_000_000L;
         try {
-            Path p = Paths.get(System.getProperty("user.home"), "Zomboid", "Lua", CONFIG);
+            Path p = ModFiles.luaFile(CONFIG);
             if (!Files.exists(p)) return;
             long mt = Files.getLastModifiedTime(p).toMillis();
             if (mt == cfgMtime) return;

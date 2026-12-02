@@ -113,8 +113,16 @@ final class ArmSpread {
             if (chr == null) return;
             float amount;
             boolean female, isPl = playerClass.isInstance(chr);
-            if (isPl) {
-                if (!(Boolean) isLocal.invoke(chr)) return;
+            if (isPl && !(Boolean) isLocal.invoke(chr)) {
+                // another player / a mod's person on a variant body (Others, 2026-12-03): its arms as a zombie's of
+                // that body (they were left hanging into a fat body before - other players in multiplayer too)
+                if (!Others.wearsVariant(chr)) return;
+                int var = Others.variant(chr);
+                if (var < 0 || var >= VARIANT_AMOUNT.length) return;
+                amount = VARIANT_AMOUNT[var];
+                female = Others.isFemale(chr);
+                isPl = false;
+            } else if (isPl) {
                 amount = PlayerFit.amountNow();
                 // (RBSHook.visualOf is the zombie's getHumanVisual: on the player it threw, and no player's arm turned)
                 female = (Boolean) plFemale.invoke(chr);

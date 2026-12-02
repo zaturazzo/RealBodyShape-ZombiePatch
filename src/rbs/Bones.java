@@ -480,7 +480,7 @@ final class Bones {
                 } catch (Throwable ignored) {}
                 liveSince = start;
             }
-            Path p = Paths.get(System.getProperty("user.home"), "Zomboid", "Lua", CONFIG);
+            Path p = ModFiles.luaFile(CONFIG);
             long mt = Files.exists(p) ? Files.getLastModifiedTime(p).toMillis() : 0;
             if (mt == cfgMtime) return;
             cfgMtime = mt;

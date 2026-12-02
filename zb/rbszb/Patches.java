@@ -145,6 +145,27 @@ public final class Patches {
     }
 
     /**
+     * The game 42.23+ (mod storage): a mod can no longer write into its own folder, and the game loads models only from
+     * mods' folders. Our Lua writes the shapes it builds as "rbs_built/&lt;mod id&gt;/&lt;path&gt;" through its mod storage;
+     * those go where getModFileWriter put them (ModFiles: only our mods, only their model files) and the game's writer
+     * is skipped; every other name is the game's as usual. An older game has no ModStorage: this never applies there.
+     * Only String / Object / LuaFileWriter in the signatures (all in every game version).
+     */
+    @Patch(className = "zombie.Lua.ModStorage", methodName = "writer", strictMatch = true)
+    public static class StorageWriter {
+        @Patch.OnEnter(skipOn = true)
+        public static boolean enter(@Patch.This Object storage, @Patch.Argument(0) String name) {
+            return ModFiles.storageWriterEnter(storage, name);
+        }
+
+        @Patch.OnExit
+        public static void exit(@Patch.Return(readOnly = false) zombie.Lua.LuaManager.GlobalObject.LuaFileWriter ret) {
+            Object w = ModFiles.storageWriterTaken();
+            if (w != null) ret = (zombie.Lua.LuaManager.GlobalObject.LuaFileWriter) w;
+        }
+    }
+
+    /**
      * Not the game's: Project Viewpoint (another ZombieBuddy mod) reading one of its shader files - its model.vert gets
      * our soft body (ViewpointShader). Without Viewpoint the class never loads and this does nothing.
      */

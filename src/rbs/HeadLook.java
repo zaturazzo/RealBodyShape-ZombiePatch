@@ -804,7 +804,7 @@ final class HeadLook {
         if (now < cfgNextCheck) return;
         cfgNextCheck = now + 5_000_000_000L;
         try {
-            Path p = Paths.get(System.getProperty("user.home"), "Zomboid", "Lua", CONFIG);
+            Path p = ModFiles.luaFile(CONFIG);
             if (!Files.exists(p)) return;
             long mt = Files.getLastModifiedTime(p).toMillis();
             if (mt == cfgMtime) return;

@@ -52,8 +52,9 @@ final class Clean {
             amVisual = m;
         }
         Object visual = m.invoke(model);
-        // a UI preview of another mod's NPC is dressed like that NPC: the untouched copies (fitted to its body by Fit)
-        return RBSHook.isZombieVisual(visual) || NpcHeads.previewOf(visual) != null;
+        // a UI preview of another mod's NPC is dressed like that NPC: the untouched copies (fitted to its body by Fit);
+        // so is the corpse of another mod's person (Others.looksOf: the body it wore alive)
+        return RBSHook.isZombieVisual(visual) || NpcHeads.previewOf(visual) != null || Others.looksOf(visual) != null;
     }
 
     /** a live zombie, or (no character passed) the corpse of one whose clothes an AnimatedModel builds right now */

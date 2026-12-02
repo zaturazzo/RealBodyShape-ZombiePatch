@@ -662,7 +662,7 @@ final class Jiggle {
                     bellyHold = HOLD;
                 } else if (female && b[0] == 1) bust *= underwearBoost;
                 if (female) butt = BUTT_PLAYER * buttPct * buttForKg(kg) * (b[1] == 1 ? underwearBoost : 1f);
-                model = RBSHook.variantModelOf(female, var);
+                model = RBSHook.otherVariantModel(chr, female, var);    // (a mod's person: the HD add-on's)
             } else {
                 State old = states.get(player);
                 if (old != null) old.on = false;
@@ -1273,7 +1273,7 @@ final class Jiggle {
         if (now < cfgNextCheck) return;
         cfgNextCheck = now + 5_000_000_000L;
         try {
-            Path p = Paths.get(System.getProperty("user.home"), "Zomboid", "Lua", CONFIG);
+            Path p = ModFiles.luaFile(CONFIG);
             if (!Files.exists(p)) return;
             long mt = Files.getLastModifiedTime(p).toMillis();
             if (mt == cfgMtime) return;

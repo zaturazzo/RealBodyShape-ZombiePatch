@@ -123,6 +123,7 @@ public final class RBSHook {
     public static Object afterBodyModel(Object chr, Object body) {
         Object m = null;
         try {
+            Others.flushResets();                               // (the main thread: persons whose weight changed body)
             m = zombieModel(chr, body);
             if (m == null) m = otherPlayerModel(chr, body);
         } catch (Throwable t) {
@@ -493,6 +494,7 @@ public final class RBSHook {
     }
 
     public static void beforeSmartCalculate(Object smart) {
+        BodyMasks.beforeCalculate(smart);
         FaceLayer.beforeCalculate(smart);
     }
 
@@ -504,6 +506,7 @@ public final class RBSHook {
     }
 
     public static void afterTextureCreatorInit(Object creator) {
+        BodyMasks.afterInit(creator);
         FaceLayer.afterInit(creator);
     }
 
@@ -869,12 +872,13 @@ public final class RBSHook {
     }
 
     private static final Map<String, String> hdScripts = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.Set<String> missingScripts = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private static int hdLogs;
 
     /**
-     * Another player in multiplayer: the variant body of their weight (Others), not the shared body this machine
-     * reshapes for its own player. null = leave the game's body (single player, a body another mod chose, Zombie
-     * Bodies off, switched off in the config).
+     * Another player in multiplayer, or another mod's person in single player: the variant body of their weight
+     * (Others), not the shared body this machine reshapes for its own player. null = leave the game's body (our own
+     * player, a body another mod chose, Zombie Bodies off, switched off in the config).
      */
     private static Object otherPlayerModel(Object chr, Object orig) throws Exception {
         if (failed) return null;
@@ -887,9 +891,18 @@ public final class RBSHook {
             Others.keep(chr, false);
             return null;
         }
-        Object m = variantModelOf(female, Others.variant(chr));
+        boolean person = Others.isNpcPerson(chr);
+        int v = person ? Others.bodyVariant(chr) : Others.variant(chr);
+        Object m = otherVariantModel(chr, female, v);
         Others.keep(chr, m != null);
+        if (person && m != null) Others.noteDrawn(chr, v);
         return m;
+    }
+
+    /** the variant body another player draws: a mod's person in single player wears the zombies' (the HD add-on's when
+     *  there, wornVariantModel), another player in multiplayer the plain one */
+    static Object otherVariantModel(Object chr, boolean female, int v) throws Exception {
+        return Others.isNpcPerson(chr) ? wornVariantModel(female, v) : variantModelOf(female, v);
     }
 
     /** other players get variant bodies (config players=1, the default) and the hook works */
@@ -952,7 +965,13 @@ public final class RBSHook {
         if (!(Boolean) vIsZombie.invoke(visual)) {
             // a UI preview of another mod's NPC (its info window): that NPC's body and head, not the player's file
             Object[] p = NpcHeads.previewOf(visual);
-            if (p == null || !isSharedBody(orig)) return null;
+            if (p == null) {
+                // the corpse (or a preview) of another mod's person in single player: the body it wore alive (Others)
+                Object[] o = Others.looksOf(visual);
+                if (o == null || !isSharedBody(orig)) return null;
+                return wornVariantModel((Boolean) o[0], (Integer) o[1]);
+            }
+            if (!isSharedBody(orig)) return null;
             boolean female = (Boolean) p[0];
             int v = (Integer) p[1];
             String head = (String) p[2];
@@ -991,7 +1010,9 @@ public final class RBSHook {
             script = getModelScript.invoke(scriptManager, name);
         }
         if (script == null) {
-            warn("model script " + base + " not found - enable the mod 'Real Body Shape - Zombie Bodies' (it comes with the Real Body Shape Workshop item)");
+            // said once a body (2026-12-03: another mod's people ask for it on every model rebuild, and the warnings
+            // stop after 20 - the later ones would be lost)
+            if (missingScripts.add(base)) warn("model script " + base + " not found - enable the mod 'Real Body Shape - Zombie Bodies' (it comes with the Real Body Shape Workshop item)");
             return null;
         }
         return getLoadedModel.invoke(modelManager, name);
@@ -1489,7 +1510,7 @@ public final class RBSHook {
         if (now < cfgNextCheck) return;
         cfgNextCheck = now + 5_000_000_000L;
         try {
-            Path p = Paths.get(System.getProperty("user.home"), "Zomboid", "Lua", CONFIG);
+            Path p = ModFiles.luaFile(CONFIG);
             if (!Files.exists(p)) return;
             long mt = Files.getLastModifiedTime(p).toMillis();
             if (mt == cfgMtime) return;

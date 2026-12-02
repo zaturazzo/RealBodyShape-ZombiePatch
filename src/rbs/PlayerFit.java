@@ -26,7 +26,8 @@ import java.util.WeakHashMap;
  * Tomb's Player Body is worn, tomb= / tombgain= lines carry the Tomb add-on's own table (in the game's frame), used
  * instead of PlayerFitTable for every piece then.
  * A fit file older than this game session means the mod is off: nothing is done then.
- * Only players wearing the game's shared body (not another mod's body, e.g. a child's), not hair or beards.
+ * Only players wearing the game's shared body (not another mod's body, e.g. a child's), not beards. Hair gets only the
+ * head's hair map, for a woman whose HD head is another shape than the game's (Head.hairFit; 2026-12-01).
  */
 final class PlayerFit {
     static final String CONFIG = "RealBodyShape_fit.txt", STAMP = "RealBodyShape_built.txt";
@@ -198,7 +199,7 @@ final class PlayerFit {
         if (!ready) init();
         if (failed) return;
         if (System.nanoTime() >= nextCheck) load();
-        if (!on && !roomAny()) return;
+        if (!on && !roomAny() && !(hdOn && Head.hairFit() != null)) return;
         Object chr = apCharacter.invoke(player);
         boolean female;
         Object inst;
@@ -222,6 +223,13 @@ final class PlayerFit {
         Object bodyData = bodyMesh == null ? null : fMeshSkinning.get(bodyMesh);
         if (bodyData == null || bodyData == data) return;      // still loading, or the body itself (it has the shape)
         int kind = kind(player, data);
+        if (kind == HAIR) {
+            float[] hf = female && hdOn ? Head.hairFit() : null;
+            if (hf == null || !Fit.ensureReady() || !Fit.ensureLayout(t)) return;
+            float[][] maps = hairMaps(player, data, hf);
+            if (maps != null && Fit.applyMaps(t, maps)) summary();
+            return;
+        }
         if (kind == 0) return;
         boolean table = kind == 1 && on;                       // the rough fit: other mods' pieces, with its mod on
         if (!table && !roomAny()) return;                      // else only the room in clothes, when there is any
@@ -250,7 +258,44 @@ final class PlayerFit {
 
     // ---------------- which pieces ----------------
 
-    /** 1 = fitted roughly (+ the room in clothes), 2 = the mod has its data (the room in clothes only), 0 = left as it is */
+    /** a hair mesh (kind): the head's hair map only, never the tables or the room in clothes */
+    static final int HAIR = 3;
+    /** hair SkinningData -> {Integer Head.hairGeneration(), float[][] maps (empty: left as it is)} */
+    private static final Map<Object, Object[]> hairCache = Collections.synchronizedMap(new WeakHashMap<>());
+
+    /**
+     * The hair's maps: the head's one map (Head.hairFit, in the body's bind space) for every bone the hair is skinned
+     * to (it moves as one piece: a pony tail's end tied to the spine moves with the rest), taken to the mesh's own space
+     * by MeshSpace (through each bone's offset: the hair's are the game head's, the body's the HD head's). null: not
+     * yet (try again).
+     */
+    @SuppressWarnings("unchecked")
+    private static float[][] hairMaps(Object player, Object data, float[] hf) throws Exception {
+        int gen = Head.hairGeneration();
+        Object[] c = hairCache.get(data);
+        if (c != null && (Integer) c[0] == gen) {
+            float[][] m = (float[][]) c[1];
+            return m.length == 0 ? null : m;
+        }
+        Map<String, Integer> names = (Map<String, Integer>) fBoneIndices.get(data);
+        if (names == null) return null;
+        int max = -1;
+        for (Integer idx : names.values()) if (idx != null) max = Math.max(max, idx);
+        if (max < 0) return null;
+        float[][] m = new float[max + 1][];
+        for (Integer idx : names.values()) if (idx != null && idx >= 0) m[idx] = hf;
+        String path = MeshInfo.path(player, data);
+        m = MeshSpace.convert(player, data, m, "hair fit: " + path, MeshInfo.box(player, data));
+        if (m == null) return null;                              // not yet
+        hairCache.put(data, new Object[]{ gen, m });
+        if (hairLogs++ < 8) RBSHook.log("hair fit: " + path + (m.length == 0 ? ": left as it is" : ": fitted to the head's shape"));
+        return m.length == 0 ? null : m;
+    }
+
+    private static int hairLogs;
+
+    /** 1 = fitted roughly (+ the room in clothes), 2 = the mod has its data (the room in clothes only), HAIR = hair,
+     *  0 = left as it is */
     private static int kind(Object player, Object data) throws Exception {
         long now = System.nanoTime();
         Object[] e = pieces.get(data);
@@ -261,9 +306,12 @@ final class PlayerFit {
         if (path == null) {
             kind = -1;
             why = null;
-        } else if (path.contains("hair") || path.contains("beard")) {
+        } else if (path.contains("beard")) {
             kind = 0;
-            why = "hair, left as it is";
+            why = "a beard, left as it is";
+        } else if (path.contains("hair")) {
+            kind = HAIR;
+            why = "hair - fitted to the head when a woman's head of another shape is worn (RealBodyShape_HD), else left as it is";
         } else if (path.endsWith("_lhand") || path.endsWith("_rhand")) {
             kind = 0;
             why = "a bag carried in the hand, left as it is";
@@ -712,8 +760,8 @@ final class PlayerFit {
         // test weight key, Ctrl+Shift+F7, rebuilds and reloads the body at once - 2026-11-18)
         nextCheck = now + 500_000_000L;
         try {
-            Path dir = Paths.get(System.getProperty("user.home"), "Zomboid", "Lua");
-            Path cfg = dir.resolve(CONFIG), stamp = dir.resolve(STAMP);
+            // (each where the Lua wrote it last: ~/Zomboid/Lua, or the game 42.23's mod storage - ModFiles)
+            Path cfg = ModFiles.luaFile(CONFIG), stamp = ModFiles.luaFile(STAMP);
             long cm = Files.exists(cfg) ? Files.getLastModifiedTime(cfg).toMillis() : 0;
             long sm = Files.exists(stamp) ? Files.getLastModifiedTime(stamp).toMillis() : 0;
             if (cm == cfgMtime && sm == stampMtime) return;

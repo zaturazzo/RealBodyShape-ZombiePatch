@@ -42,6 +42,12 @@ public class ZBCheck {
                         patches--;
                         continue;
                     }
+                    // the game's mod storage (42.23+): an older game has no such class, and the patch never applies there
+                    if (p.className().equals("zombie.Lua.ModStorage")) {
+                        System.out.println("SKIP " + c.getSimpleName() + ": " + p.className() + " (game 42.23+, not in this game version)");
+                        patches--;
+                        continue;
+                    }
                     System.out.println("FAIL " + c.getSimpleName() + ": target class " + p.className() + " - " + t);
                     fails++;
                     continue;
