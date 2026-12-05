@@ -110,6 +110,8 @@ final class Jiggle {
     private static volatile float buttPct = 1f, underwearBoost = UNDERWEAR_BOOST;
     /** our hair's sway (Hair, sbj_ hair models): how much (1 = 100 %), and the texture's v read the other way round */
     static volatile float hairPct = 1f, hairGravity = 1f;
+    /** tails of bodies worn as clothes (Tail): how much they swing and wag, 0 = still (config "tail", %) */
+    static volatile float tailPct = 1f;
     static volatile boolean hairVFlip = false;
     private static long cfgMtime = -1, cfgNextCheck;
     static volatile boolean failed, ready;
@@ -1282,7 +1284,7 @@ final class Jiggle {
             float st = strength, pf = playerFrom, bu = bustPct, ba = bagsPct, li = limbsPct, br = breathPct, hi = hitsPct;
             float bt = buttPct, uw = underwearBoost;
             boolean sw = true, hv = false;
-            float ha = hairPct, hg = hairGravity;
+            float ha = hairPct, hg = hairGravity, ta = tailPct;
             for (String line : Files.readAllLines(p, StandardCharsets.UTF_8)) {
                 int eq = line.indexOf('=');
                 if (eq < 0 || line.trim().startsWith("#")) continue;
@@ -1305,6 +1307,7 @@ final class Jiggle {
                         case "hair": ha = pct(v); break;
                         case "hair_gravity": hg = pct(v); break;
                         case "hair_vflip": hv = v.equals("1") || v.equalsIgnoreCase("true"); break;
+                        case "tail": ta = pct(v); break;
                         default: break;
                     }
                 } catch (NumberFormatException ignored) {}
@@ -1326,10 +1329,11 @@ final class Jiggle {
             hairPct = ha;
             hairGravity = hg;
             hairVFlip = hv;
+            tailPct = ta;
             if (wasOn && !en && ready) restoreAll();
-            RBSHook.log(String.format(Locale.ROOT, "jiggle config: enabled=%s strength=%.0f%% players=%s (from %.0f kg%s) bust=%.0f%% bags=%.0f%% limbs=%.0f%% breathing=%.0f%% hits=%.0f%% buttocks=%.0f%% underwear only x%.2f hair=%.0f%% gravity=%.0f%%%s",
+            RBSHook.log(String.format(Locale.ROOT, "jiggle config: enabled=%s strength=%.0f%% players=%s (from %.0f kg%s) bust=%.0f%% bags=%.0f%% limbs=%.0f%% breathing=%.0f%% hits=%.0f%% buttocks=%.0f%% underwear only x%.2f hair=%.0f%% gravity=%.0f%%%s tail=%.0f%%",
                     en, st * 100, pl, pf, fp ? "" : ", men only", bu * 100, ba * 100, li * 100, br * 100, hi * 100, bt * 100, uw,
-                    ha * 100, hg * 100, hv ? " (v flipped)" : ""));
+                    ha * 100, hg * 100, hv ? " (v flipped)" : "", ta * 100));
         } catch (Exception e) {
             RBSHook.warn("jiggle config: " + e);
         }

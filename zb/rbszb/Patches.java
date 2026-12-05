@@ -60,6 +60,18 @@ public final class Patches {
         }
     }
 
+    // the model-space pose just made (updateAnimation_StandardAnimation calls UpdateSkinTransforms right after): a
+    // player's height goes in here, before other mods' layers that read the pose at UpdateSkinTransforms' entry
+    // (Escape From Zomboid Firearms aims the weapon at Viewpoint's eye from the head there - L, 2026-12-05)
+    @Patch(className = "zombie.core.skinnedmodel.animation.AnimationPlayer", methodName = "updateModelTransforms", strictMatch = true)
+    public static class ModelTransforms {
+        @Patch.OnExit
+        public static void exit(@Patch.This Object player) {
+            RBSHook.zbMark();
+            RBSHook.afterModelTransforms(player);
+        }
+    }
+
     @Patch(className = "zombie.core.skinnedmodel.animation.AnimationPlayer", methodName = "transformRootChildBones", strictMatch = true)
     public static class RootChildBones {
         @Patch.OnExit
@@ -120,6 +132,7 @@ public final class Patches {
         public static void enter(@Patch.This Object mesh, @Patch.Argument(0) ProcessedAiScene scene) {
             RBSHook.zbMark();
             RBSHook.beforeMeshLoadedX(mesh);
+            RBSHook.meshScene(mesh, scene);
         }
 
         // also when the game's load threw: its stand-in SkinningData comes off the mesh (KeepSkeleton)

@@ -135,6 +135,14 @@ final class MeshSpace {
         }
     }
 
+    /** as meshToGame, told apart: C, an empty array (the mesh is in the game's own space) or null (not known yet) */
+    static float[] spaceKnown(Object player, Object data) {
+        float[] c = meshToGame(player, data);
+        if (c != null) return c;
+        float[] e = data == null ? null : spaceOfMesh.get(data);
+        return e == null ? null : NONE;
+    }
+
     /**
      * The shader's slot 59 rows (game space, see RBSJiggle.vert) for a mesh whose space C takes to the game's:
      * row 0 xyz = displacement (vector), w = on (kept); row 1 xyz = pelvis (point), w = torso length (/ scale);

@@ -31,6 +31,12 @@ final class MeshInfo {
         return e == null ? null : (String) e[0];
     }
 
+    /** the ModelMesh drawn with this skinning data (found among the character's models), or null */
+    static Object mesh(Object player, Object data) throws Exception {
+        Object[] e = entry(player, data);
+        return e == null ? null : ((WeakReference<?>) e[1]).get();
+    }
+
     /** the mesh's bounding box in its own space {minX, minY, minZ, maxX, maxY, maxZ}, or null */
     static float[] box(Object player, Object data) throws Exception {
         Object[] e = entry(player, data);

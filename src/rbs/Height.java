@@ -119,9 +119,14 @@ final class Height {
     }
 
     static void apply(Object player) throws Exception {
+        apply(player, false);
+    }
+
+    /** quiet: the pose was stretched already on its way (RBSHook.afterModelTransforms) - finding it so is expected */
+    static void apply(Object player, boolean quiet) throws Exception {
         float k;
         try {
-            k = applyK(player);
+            k = applyK(player, quiet);
         } catch (Exception e) {
             lastK.remove(player);
             throw e;
@@ -132,7 +137,7 @@ final class Height {
     }
 
     /** the height the pose got now (1 = as the game), NaN when it was left as it was (not rebuilt since) */
-    private static float applyK(Object player) throws Exception {
+    private static float applyK(Object player, boolean quiet) throws Exception {
         if (failed || player == null) return 1f;
         loadConfig();
         boolean heights = enabled && spread > 0;
@@ -155,7 +160,7 @@ final class Height {
         if (n != s.n) return 1f;
         if (own != null && own.n != n) own = null;
         if (!tall && own == null) return 1f;
-        if (!stretch(player, s, n, tall ? (float) k : 1f, own == null ? null : own.delta, poseOf(player, n))) {
+        if (!stretch(player, s, n, tall ? (float) k : 1f, own == null ? null : own.delta, poseOf(player, n), quiet)) {
             summary();
             return Float.NaN;
         }
@@ -169,6 +174,18 @@ final class Height {
         return tall ? (float) k : 1f;
     }
 
+    /** is this the pose of a player (IsoPlayer: the player, other mods' people made as players)? never throws */
+    static boolean isPlayerPose(Object player) {
+        if (failed || player == null) return false;
+        try {
+            if (!ready) init();
+            if (failed || playerClass == null) return false;
+            return playerClass.isInstance(apCharacter.invoke(player));
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     private static Pose poseOf(Object player, int n) {
         Pose ps = poses.get(player);
         if (ps == null || (ps.len != null && ps.len.length != n)) {
@@ -180,7 +197,7 @@ final class Height {
 
     /** false when the pose is left as it is: it still holds what was written into it last time (not rebuilt since).
      *  delta (n * 3, or null): each joint's move from its offset in the animation, in its parent's frame (Bones) */
-    private static boolean stretch(Object player, Skel s, int n, float k, float[] delta, Pose ps) throws Exception {
+    private static boolean stretch(Object player, Skel s, int n, float k, float[] delta, Pose ps, boolean quiet) throws Exception {
         Work w = WORK.get();
         w.size(n);
         for (int i = 0; i < n; i++) {
@@ -199,6 +216,7 @@ final class Height {
             p[i * 3 + 2] = m[tz];
         }
         if (stillOurs(p, ps.out, n)) {
+            if (quiet) return false;
             again++;
             if (!againSaid) {
                 againSaid = true;

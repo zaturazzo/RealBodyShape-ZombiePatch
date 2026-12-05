@@ -54,6 +54,20 @@ final class PlayerFit {
     private static volatile float[][][][] tomb = new float[2][][][];
     private static volatile float[] tombGain;
     private static final String[] TOMB_KEYS = tombKeys();
+    /**
+     * A piece keeps its own room on Tomb's body (KeepRoom, 2026-12-04): the add-on's plain rows (tombplain=, as tomb=:
+     * the skin as it grows, no extra push; keys without them use tomb='s), the body's profile round each bone
+     * (tombprof=) and tombkeep=g,lo,hi (cm: how far beyond the skin a bone's map still grows a point; a bone whose closest
+     * quarter of points sits lo .. hi off the skin goes over to the plain rows). All three, or the table as before.
+     */
+    private static volatile float[][][][] tombPlain = new float[2][][][];
+    private static volatile KeepRoom.Profile[][] tombProf = new KeepRoom.Profile[2][];
+    private static volatile float[] tombKeep;
+    private static volatile int keepVersion;
+    /** SkinningData -> {Integer keepVersion * 2 + sex, KeepRoom.Keep or NO_KEEP} */
+    private static final Map<Object, Object[]> keepCache = Collections.synchronizedMap(new WeakHashMap<>());
+    private static final Object NO_KEEP = new Object(), KEEP_LATER = new Object();
+    private static int keepLogs;
     private static volatile Set<String> known = Collections.emptySet();
     /** models never fitted, roughly or (zombies) by Fit: RealBodyShape.ROUGH.skip, a whole path or its last parts */
     private static volatile Set<String> skip = Collections.emptySet();
@@ -147,6 +161,156 @@ final class PlayerFit {
         return tomb[sex] != null && tombMade(path);
     }
 
+    /**
+     * Pieces that hide the whole body under them (the masks Torso to RightFoot: Anthro Survivors' fur bodies, a character
+     * skin) are the skin there: they follow the body (the rough fit) but take no room in clothes besides their own extra,
+     * so the room moves the clothes over them out (user 2026-12-04: the room on the thighs pushed a fur body's thighs
+     * out with the clothes over it, so the fur still came through). None of the game's clothes hides all of it. The
+     * normalised models of every such clothing item, from the item scripts (ClothingItem.masks); gathered again (at most
+     * every 2 s) when a model not on the list is asked for, which is then not asked again for 30 s.
+     */
+    private static volatile Set<String> suits = Collections.emptySet();
+    private static volatile long suitsAt;
+    private static volatile boolean suitsFailed;
+    private static int suitErrors;
+    private static Method smAllItems, itemClothing, ciModel, ciAltModel;
+    private static Field ciMasks;
+    private static Object scriptManager;
+    private static final Map<String, Long> notSuit = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * How a body worn as clothes grows: the plain rows (how the body itself grows, no room for clothes: PlayerFitTable
+     * Plain, Tomb's plain rows) x SUIT_GROW where a key makes the body bigger, x SUIT_SHRINK where it makes it smaller.
+     * The clothes painted on the body under it (a shirt, a skirt, socks) show only where the body is outside the fur,
+     * so the fur must not grow past the body (user 2026-12-04: a rabbit fur came out through the flannel, the skirt and
+     * the socks after the body shape sliders). The clothes' table (boost 1.2, emph 3) put half the torso's fur outside
+     * the body; the plain rows still 15-29% (a per-bone map cannot follow the body exactly). Offline (scratchpad
+     * furfit/furfit.py, the body's own points as the fur, both sexes, 50-130 kg, sliders at their ends): plain
+     * x0.7 / x1.5 leaves 0-9% of the torso and 0-7% of the thighs outside, the arms none (calves up to 20% at 130 kg).
+     * The body under it is hidden: a fur a little inside it shows nothing.
+     */
+    static final float SUIT_GROW = 0.7f, SUIT_SHRINK = 1.5f;
+
+    /**
+     * a body suit's map for bone b (12 floats, onto a: the identity) from the parameters p by keys; false when no key
+     * moves it. plain: per key and bone, or null (then the table's row)
+     */
+    static boolean suitMap(float[] a, float[][][] table, float[][][] plain, float[] p, int b, int sex, String[] keys) {
+        boolean any = false;
+        for (int k = 0; k < p.length && k < table.length; k++) {
+            if (p[k] == 0f || table[k] == null || b >= table[k].length || table[k][b] == null) continue;
+            float[] d = plain != null && k < plain.length && plain[k] != null && b < plain[k].length && plain[k][b] != null
+                    ? plain[k][b] : table[k][b];
+            float s = grows(k < keys.length ? keys[k] : "", p[k], sex) ? SUIT_GROW : SUIT_SHRINK;
+            for (int j = 0; j < 12; j++) a[j] += s * p[k] * d[j];
+            any = true;
+        }
+        return any;
+    }
+
+    /**
+     * does key at value v make the body bigger: thin no; a weight knot (w1..) when its amount is above the game
+     * model's; the rest when v is above 0
+     */
+    static boolean grows(String key, float v, int sex) {
+        if (key.equals("thin")) return false;
+        if (key.length() >= 2 && key.charAt(0) == 'w' && Character.isDigit(key.charAt(1))) {
+            int s = Math.max(0, Math.min(sex, PlayerFitTable.KNOTS.length - 1));
+            try {
+                int i = Integer.parseInt(key.substring(1)) - 1;
+                if (PlayerFitTable.KNOTS.length > 0 && i >= 0 && i < PlayerFitTable.KNOTS[s].length) {
+                    float zero = PlayerFitTable.ZERO.length > s ? PlayerFitTable.ZERO[s] : 0f;
+                    return PlayerFitTable.KNOTS[s][i] > zero;
+                }
+            } catch (NumberFormatException ignored) {
+                // not a knot after all
+            }
+        }
+        return v > 0f;
+    }
+
+    /** the rough fit's map for matrix i of this piece as last worked out (its own space), or null: Tail swings a tail
+     *  about its joint where this map moved it */
+    static float[] cachedMap(Object data, int i) {
+        Object[] c = data == null ? null : mapsCache.get(data);
+        float[][] m = c == null ? null : (float[][]) c[1];
+        return m != null && i >= 0 && i < m.length ? m[i] : null;
+    }
+
+    /** a piece without the mod's data that hides the whole body: worn as the skin, no room in clothes */
+    static boolean bodySuit(String path) {
+        if (path == null || suitsFailed || known.contains(path)) return false;
+        if (suits.contains(path)) return true;
+        long now = System.nanoTime();
+        Long until = notSuit.get(path);
+        if (until != null && now < until) return false;
+        if (now >= suitsAt) {
+            suitsAt = now + 2_000_000_000L;
+            gatherSuits();
+        }
+        if (suits.contains(path)) return true;
+        notSuit.put(path, now + 30_000_000_000L);
+        return false;
+    }
+
+    private static synchronized void gatherSuits() {
+        if (suitsFailed) return;
+        try {
+            if (smAllItems == null) {
+                ClassLoader cl = PlayerFit.class.getClassLoader();
+                Class<?> sm = Class.forName("zombie.scripting.ScriptManager", false, cl);
+                Class<?> item = Class.forName("zombie.scripting.objects.Item", false, cl);
+                Class<?> ci = Class.forName("zombie.core.skinnedmodel.population.ClothingItem", false, cl);
+                itemClothing = item.getMethod("getClothingItemAsset");
+                ciModel = ci.getMethod("getModel", boolean.class);
+                ciAltModel = ci.getMethod("getAltModel", boolean.class);
+                ciMasks = ci.getField("masks");
+                scriptManager = sm.getField("instance").get(null);
+                smAllItems = sm.getMethod("getAllItems");
+            }
+        } catch (Throwable e) {
+            suitsFailed = true;
+            RBSHook.warn("rough fit: cannot read the clothing items' masks, bodies worn as clothes take the room in clothes like any piece: " + e);
+            return;
+        }
+        try {
+            Object list = smAllItems.invoke(scriptManager);
+            if (!(list instanceof java.util.Collection)) return;
+            Set<String> out = new HashSet<>();
+            for (Object it : new java.util.ArrayList<Object>((java.util.Collection<?>) list)) {
+                Object c = it == null ? null : itemClothing.invoke(it);
+                if (c == null) continue;
+                Object m = ciMasks.get(c);
+                if (!(m instanceof java.util.Collection) || !hidesAll((java.util.Collection<?>) m)) continue;
+                for (Method g : new Method[]{ ciModel, ciAltModel }) {
+                    for (boolean fem : new boolean[]{ true, false }) {
+                        Object s = g.invoke(c, fem);
+                        if (s instanceof String && !((String) s).isEmpty()) out.add(MeshInfo.norm((String) s));
+                    }
+                }
+            }
+            if (!out.equals(suits)) {
+                suits = Collections.unmodifiableSet(out);
+                RBSHook.log("rough fit: " + out.size() + " model(s) hide the whole body under them (bodies worn as clothes) - they follow the body (a little under it), no room in clothes");
+            }
+        } catch (Throwable e) {
+            if (suitErrors++ < 3) RBSHook.warn("rough fit: reading the clothing items' masks: " + e + " - tried again later");
+        }
+    }
+
+    /** the masks Torso (1) to RightFoot (10) all there (CharacterMask.Part order; the head may show: a hood, a face) */
+    static boolean hidesAll(java.util.Collection<?> masks) {
+        boolean[] has = new boolean[11];
+        for (Object o : masks) {
+            if (o instanceof Integer) {
+                int i = (Integer) o;
+                if (i >= 1 && i <= 10) has[i] = true;
+            }
+        }
+        for (int i = 1; i <= 10; i++) if (!has[i]) return false;
+        return true;
+    }
+
     /** the body's room plus this piece's extra (piece=), or the body's alone when it has none */
     static float[] roomOf(float[] body, float[] own) {
         if (own == null) return body;
@@ -199,7 +363,8 @@ final class PlayerFit {
         if (!ready) init();
         if (failed) return;
         if (System.nanoTime() >= nextCheck) load();
-        if (!on && !roomAny() && !(hdOn && Head.hairFit() != null)) return;
+        boolean anthro = AddOns.anthro();                     // bodies worn as clothes follow the body (alone)
+        if (!on && !anthro && !roomAny() && !(hdOn && Head.hairFit() != null)) return;
         Object chr = apCharacter.invoke(player);
         boolean female;
         Object inst;
@@ -231,7 +396,8 @@ final class PlayerFit {
             return;
         }
         if (kind == 0) return;
-        boolean table = kind == 1 && on;                       // the rough fit: other mods' pieces, with its mod on
+        // the rough fit: other mods' pieces, with its mod on; with only the Anthro add-on, bodies worn as clothes (mapsFor)
+        boolean table = kind == 1 && (on || anthro);
         if (!table && !roomAny()) return;                      // else only the room in clothes, when there is any
         if (!Fit.ensureReady() || !Fit.ensureLayout(t)) return;
         float[][] maps;
@@ -331,6 +497,7 @@ final class PlayerFit {
             why = "no data - fitted roughly";
         }
         if (kind == 1 && tombMade(path)) why += " (made for Tomb's body)";
+        if (kind == 1 && bodySuit(path)) why += ", hides the whole body: worn as the skin (the body's own growth x" + SUIT_GROW + ", a little under it), no room in clothes";
         if (kind == 1 && tight(path)) why += ", worn tight: fitted closer (x" + TIGHT + ")";
         pieces.put(data, new Object[]{ kind, now + 3_000_000_000L });
         if (why != null && logs < 24) {
@@ -417,7 +584,7 @@ final class PlayerFit {
 
     @SuppressWarnings("unchecked")
     private static float[][] mapsFor(Object player, Object data, int sex, boolean useTable) throws Exception {
-        int key = version * 4 + sex * 2 + (useTable ? 1 : 0);
+        int key = version * 8 + (on ? 4 : 0) + sex * 2 + (useTable ? 1 : 0);
         Object[] c = mapsCache.get(data);
         if (c != null && (Integer) c[0] == key && System.nanoTime() < (Long) c[2]) return (float[][]) c[1];
         // Tomb's body worn (the mod sends its table only then): Tomb's own table for every piece - the ones made for
@@ -436,11 +603,29 @@ final class PlayerFit {
         // a small piece worn tight (a belt, a holster...) gets less of the tables' room
         String path = MeshInfo.path(player, data);
         float f = tight(path) ? TIGHT : 1f;
+        // a body worn as clothes (a fur body): the body's own growth, a little under it (suitMap)
+        boolean suit = useTable && bodySuit(path);
+        if (useTable && !on && !suit) useTable = false;          // only the Anthro add-on: other pieces keep their size
+        float[][][] suitRows = !suit ? null : tombTable != null ? tombPlain[sex]
+                : sex < PlayerFitTablePlain.DELTA.length ? PlayerFitTablePlain.DELTA[sex] : null;
+        String[] keyNames = tombTable != null ? TOMB_KEYS : PlayerFitTable.KEYS;
+        // on Tomb's body a piece keeps its own room (KeepRoom): its maps per bone, worked out once from its points
+        KeepRoom.Keep keep = null;
+        boolean keepLater = false;
+        float[][][] plain = tombPlain[sex];
+        float[] kp = tombKeep;
+        if (!suit && useTable && tombTable != null && plain != null && tombProf[sex] != null && kp != null) {
+            Object k = keepFor(player, data, sex, kp, path);
+            if (k == KEEP_LATER) keepLater = true;
+            else if (k instanceof KeepRoom.Keep) keep = (KeepRoom.Keep) k;
+        }
         Map<String, float[]> byName = new HashMap<>();
         float[] own = path == null ? null : pieceCm.get(path);    // this piece's extra (right-click), or none
         float[] room = roomOf(allowCm, own);                      // the body's, plus that
         float[] gc = gearCm;
-        if (path != null && gc != null && gear.contains(path)) {
+        if (bodySuit(path)) {
+            room = own;                                           // a body worn as clothes (fur): the skin, only its extra
+        } else if (path != null && gc != null && gear.contains(path)) {
             room = roomOf(gc, own);                               // gear: what the clothes under it reach, plus its extra
         } else if (path != null && over.contains(path) && Allowance.any(overCm) && bottomMoved(sex)) {   // a top over a moved bottom
             room = room.clone();
@@ -464,7 +649,9 @@ final class PlayerFit {
         for (int b = 0; b < FitTable.BONES.length; b++) {
             float[] a = IDENTITY.clone();
             boolean any = false;
-            if (useTable) {
+            if (suit) {
+                any = suitMap(a, table, suitRows, p, b, sex, keyNames);
+            } else if (useTable) {
                 for (int k = 0; k < p.length && k < table.length; k++) {
                     if (p[k] == 0f || table[k] == null || b >= table[k].length || table[k][b] == null) continue;
                     float[] d = table[k][b];
@@ -472,6 +659,7 @@ final class PlayerFit {
                     any = true;
                 }
                 if (hdOn && tombTable == null && addHD(a, sex, b, p)) any = true;
+                if (any && keep != null && keep.p[b] != null) a = keepRoom(a, keep, b, table, plain, p, f, kp);
             }
             // the room in clothes, on top, whole (a belt over trousers moves out with them, tight or not)
             if (whole != null) {                                  // a rigid piece: the same move for every bone
@@ -509,9 +697,62 @@ final class PlayerFit {
             if (m == null) return null;                          // not yet: try again next time
             if (m.length == 0) m = null;
         }
-        // the model's name not found yet: asked again in a second (not every frame, should it never be found)
-        mapsCache.put(data, new Object[]{ key, m, path != null ? Long.MAX_VALUE : System.nanoTime() + 1_000_000_000L });
+        // the model's name (or, on Tomb's body, its space) not found yet: asked again in a second (not every frame,
+        // should it never be found)
+        mapsCache.put(data, new Object[]{ key, m, path != null && !keepLater ? Long.MAX_VALUE : System.nanoTime() + 1_000_000_000L });
         return m;
+    }
+
+    /**
+     * Tomb's body: this bone's map so the piece keeps its own room (KeepRoom). The table's map a and the plain rows' map
+     * mixed by how far the piece's closest quarter sits off the skin there (lo .. hi cm: from all table to all plain),
+     * then I + (map - I) P: the bone's map taken at most g beyond the skin under each of the piece's points.
+     */
+    private static float[] keepRoom(float[] a, KeepRoom.Keep keep, int b, float[][][] table, float[][][] plain, float[] p, float f, float[] kp) {
+        float share = KeepRoom.plainShare(keep.loose[b], kp);
+        float[] a2 = null;
+        if (share > 0f) {
+            a2 = IDENTITY.clone();
+            for (int k = 0; k < p.length && k < table.length; k++) {
+                if (p[k] == 0f || table[k] == null || b >= table[k].length || table[k][b] == null) continue;
+                float[] d = k < plain.length && plain[k] != null && b < plain[k].length && plain[k][b] != null ? plain[k][b] : table[k][b];
+                for (int j = 0; j < 12; j++) a2[j] += f * p[k] * d[j];
+            }
+        }
+        float[] out = KeepRoom.mix(a, a2, share, keep.p[b]);
+        return MeshSpace.finite(out) ? out : a;
+    }
+
+    /** this piece's KeepRoom.Keep (worked out once per piece and table), NO_KEEP (grows as before) or KEEP_LATER */
+    private static Object keepFor(Object player, Object data, int sex, float[] kp, String path) throws Exception {
+        int key = keepVersion * 2 + sex;
+        Object[] c = keepCache.get(data);
+        if (c != null && (Integer) c[0] == key) return c[1];
+        Object mesh = MeshInfo.mesh(player, data);
+        if (mesh == null) return KEEP_LATER;                      // not found among the character's models yet
+        KeepRoom.Cloud cl = KeepRoom.cloud(mesh);
+        Object r;
+        if (cl == null || cl.n < 8) {
+            r = NO_KEEP;
+            if (keepLogs++ < 20) RBSHook.log("rough fit: " + path + ": its points were not read as it loaded - on Tomb's body it grows as before");
+        } else {
+            float[] sp = MeshSpace.spaceKnown(player, data);
+            if (sp == null) return KEEP_LATER;                    // its space not told yet
+            KeepRoom.Keep k = KeepRoom.analyse(cl, sp.length == 0 ? null : sp, tombProf[sex], kp[0] / 100f);
+            r = k;
+            if (keepLogs++ < 40) {
+                StringBuilder sb = new StringBuilder();
+                for (int b = 0; b < FitTable.BONES.length; b++) {
+                    if (k.p[b] == null || Float.isNaN(k.loose[b]) || k.loose[b] < kp[1]) continue;
+                    sb.append(sb.length() == 0 ? "" : ", ").append(FitTable.BONES[b].replace("Bip01_", ""))
+                            .append(String.format(Locale.ROOT, " %.1f", k.loose[b]));
+                }
+                RBSHook.log("rough fit: " + path + " keeps its own room on Tomb's body (" + k.points + " points"
+                        + (sb.length() == 0 ? ", close to the skin everywhere" : "; loose, cm off the skin: " + sb) + ")");
+            }
+        }
+        keepCache.put(data, new Object[]{ key, r });
+        return r;
     }
 
     /**
@@ -693,6 +934,20 @@ final class PlayerFit {
         return true;
     }
 
+    /** tombkeep=g,lo,hi (cm): g 0 .. 10, 0 <= lo < hi <= 20; null when it does not read */
+    static float[] keepValues(String v) {
+        String[] f = v.split(",");
+        if (f.length != 3) return null;
+        float[] k = new float[3];
+        try {
+            for (int i = 0; i < 3; i++) k[i] = Float.parseFloat(f[i].trim());
+        } catch (NumberFormatException e) {
+            return null;
+        }
+        for (float x : k) if (!Float.isFinite(x)) return null;
+        return k[0] >= 0f && k[0] <= 10f && k[1] >= 0f && k[1] < k[2] && k[2] <= 20f ? k : null;
+    }
+
     private static float[] gainPairs(String v) {
         String[] f = v.split(",");
         if (f.length < 2 || f.length % 2 != 0) return null;
@@ -772,8 +1027,10 @@ final class PlayerFit {
             if (cfgChanged) {
                 boolean r = false, f = true, h = false;
                 Set<String> k = new HashSet<>(), sk = new HashSet<>();
-                float[][][][] tt = new float[2][][][];
-                float[] tg = null;
+                float[][][][] tt = new float[2][][][], tpl = new float[2][][][];
+                KeepRoom.Profile[][] tpf = new KeepRoom.Profile[2][];
+                float[] tg = null, tk = null;
+                int kRows = 0, kBad = 0;
                 float[] al = new float[Allowance.REGIONS.length], ao = new float[Allowance.REGIONS.length];
                 Set<String> ov = new HashSet<>(), bo = new HashSet<>(), fi = new HashSet<>();
                 Map<String, float[]> an = new HashMap<>(), pc = new HashMap<>();
@@ -795,6 +1052,13 @@ final class PlayerFit {
                             if (tombRow(v, tt)) tRows++;
                             else tBad++;
                         } else if (key.equals("tombgain")) tg = gainPairs(v);
+                        else if (key.equals("tombplain")) {
+                            if (tombRow(v, tpl)) kRows++;
+                            else kBad++;
+                        } else if (key.equals("tombprof")) {
+                            if (KeepRoom.profRow(v, tpf)) kRows++;
+                            else kBad++;
+                        } else if (key.equals("tombkeep")) tk = keepValues(v);
                         else if (key.equals("allow")) al = allowValues(v);
                         else if (key.equals("allowover")) ao = allowValues(v);
                         else if (key.equals("over") && !v.isEmpty()) ov.add(MeshInfo.norm(v));
@@ -853,6 +1117,11 @@ final class PlayerFit {
                 hdOn = h;
                 tomb = tt;
                 tombGain = tg;
+                boolean keepOk = tk != null && (tt[0] != null && tpl[0] != null && tpf[0] != null || tt[1] != null && tpl[1] != null && tpf[1] != null);
+                tombPlain = tpl;
+                tombProf = tpf;
+                tombKeep = keepOk ? tk : null;
+                keepVersion++;
                 on = r;
                 pieces.clear();
                 if (on) RBSHook.log("rough fit: on - " + k.size() + " model(s) have the mod's own data, other 3D clothes on the player are fitted roughly"
@@ -860,7 +1129,9 @@ final class PlayerFit {
                         + (h ? ", HD body: a little more room for its rounder skin" : "")
                         + (tRows > 0 ? ", Tomb's body: its own table (" + (tt[0] != null ? "women" : "") + (tt[0] != null && tt[1] != null ? " and " : "")
                             + (tt[1] != null ? "men" : "") + ", " + tRows + " rows" + (tg != null ? ", fill by the amount" : "") + ")" : "")
-                        + (tBad > 0 ? " - " + tBad + " Tomb table row(s) did not read and were left out" : ""));
+                        + (tBad > 0 ? " - " + tBad + " Tomb table row(s) did not read and were left out" : "")
+                        + (keepOk ? String.format(Locale.ROOT, ", a piece keeps its own room there (grows at most %.1f cm beyond the skin; %.1f - %.1f cm off it: the skin's growth only; %d rows)", tk[0], tk[1], tk[2], kRows) : "")
+                        + (kBad > 0 ? " - " + kBad + " keep-room row(s) did not read and were left out" : ""));
                 else if (wasOn || cm > 0) RBSHook.log("rough fit: off" + (cm > 0 && cm + 5000 < liveSince ? " (the mod did not start this session)" : ""));
             }
             float[] p = new float[PlayerFitTable.KEYS.length];

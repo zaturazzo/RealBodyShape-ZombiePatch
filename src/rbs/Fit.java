@@ -152,8 +152,8 @@ final class Fit {
         return r;
     }
 
-    /** maps a then b (either may be null) */
-    private static float[][] joined(float[][] a, float[][] b) {
+    /** maps a then b (either may be null); Tail joins its swing after Bones' maps with it */
+    static float[][] joined(float[][] a, float[][] b) {
         int n = Math.max(a.length, b.length);
         float[][] out = new float[n][];
         for (int i = 0; i < n; i++) {

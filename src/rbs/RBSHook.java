@@ -284,7 +284,8 @@ public final class RBSHook {
     }
 
     public static Object afterSkinTransforms(Object player, Object data, Object t) {
-        Fit.pending(Bones.lengthMaps(player, data));          // a body with its own bone lengths: clothes along the limbs
+        // a body with its own bone lengths: clothes along the limbs; a fur body's tail: its swing (both after the piece's own maps)
+        Fit.pending(Tail.withTail(player, data, Bones.lengthMaps(player, data)));
         try {
             Fit.apply(player, data, t);
         } catch (Throwable e) {
@@ -312,11 +313,65 @@ public final class RBSHook {
         if (!zbActive()) afterUpdateSkinTransforms(player);
     }
 
+    // ---------------- AnimationPlayer.updateModelTransforms() (ZombieBuddy build) ----------------
+    // L, 2026-12-05: with Escape From Zomboid Firearms the sights missed the eye in first person with a Height set. That
+    // mod poses the arms and the weapon at the entry of UpdateSkinTransforms, against Viewpoint's eye found from the
+    // head bone; our height went in at its exit, after them: the head it saw was the unstretched one (the eye 'too far'
+    // from it, dropped past 24 cm), and the arms it posed were moved again by our stretch. A player's pose is stretched
+    // here now, as soon as the game made it, so every later layer sees the body at its height; the hook after
+    // UpdateSkinTransforms then finds it still ours and leaves it (Height.stillOurs). Zombies keep the old way.
+    // Guarded (not tried in game with that mod): only while a mod that poses there is loaded (its classes on the class
+    // path, looked for every 10 s until found), and off for the session after any error - the old way, the height at
+    // UpdateSkinTransforms' exit, then holds for everyone.
+    private static final ThreadLocal<Object> EARLY = new ThreadLocal<>();
+    static final String[] EARLY_FOR = { "pz.escapefromzomboidfirearms.zb.FpPose" };
+    private static volatile boolean earlyOn, earlyOff;
+    private static volatile long earlyLookedAt;
+
+    static boolean earlyWanted() {
+        if (earlyOff) return false;
+        if (earlyOn) return true;
+        long now = System.nanoTime();
+        if (earlyLookedAt != 0 && now - earlyLookedAt < 10_000_000_000L) return false;
+        earlyLookedAt = now;
+        for (String c : EARLY_FOR) {
+            for (ClassLoader cl : new ClassLoader[]{ RBSHook.class.getClassLoader(), ClassLoader.getSystemClassLoader() }) {
+                try {
+                    Class.forName(c, false, cl);
+                    earlyOn = true;
+                    log("height: players are stretched before other mods' first-person poses (" + c + " is loaded)");
+                    return true;
+                } catch (Throwable t) {
+                    // not this loader / not loaded
+                }
+            }
+        }
+        return false;
+    }
+
+    public static void afterModelTransforms(Object player) {
+        if (player == null || !earlyWanted() || !Height.isPlayerPose(player)) return;
+        if (!enter(player)) return;
+        try {
+            Height.apply(player, false);
+            EARLY.set(player);
+            GripIK.hold(player);                               // the left hand back on the weapon before the others pose
+        } catch (Throwable e) {
+            earlyOff = true;
+            EARLY.remove();
+            warn("player height before other mods' poses failed, back to the old way for this session: " + why(e));
+        } finally {
+            leave(player);
+        }
+    }
+
     public static void afterUpdateSkinTransforms(Object player) {
         if (!enter(player)) return;
         try {
+            boolean early = EARLY.get() == player;
+            if (early) EARLY.remove();
             try {
-                Height.apply(player);
+                Height.apply(player, early);                   // early: stretched already, left as it is (quietly)
             } catch (Throwable e) {
                 warn("zombie height failed: " + why(e));
             }
@@ -326,6 +381,7 @@ public final class RBSHook {
             GripIK.update(player);                             // the left hand back on a two-handed weapon
             Jiggle.update(player);
             Hair.update(player);                               // after the head look: the tie follows the turned head
+            Tail.update(player);                               // a fur body's tail: lag, whip, wag (catches its own errors)
         } finally {
             leave(player);
         }
@@ -506,6 +562,7 @@ public final class RBSHook {
     }
 
     public static void afterTextureCreatorInit(Object creator) {
+        SkinLayers.afterInit(creator);
         BodyMasks.afterInit(creator);
         FaceLayer.afterInit(creator);
     }
@@ -515,7 +572,10 @@ public final class RBSHook {
     // animations are not all dropped and restarted (see KeepSkeleton)
     public static void meshLoadedX(Object mesh, Object scene) {
         boolean ours = !zbActive();
-        if (ours) beforeMeshLoadedX(mesh);
+        if (ours) {
+            beforeMeshLoadedX(mesh);
+            meshScene(mesh, scene);
+        }
         try {
             call(origLoadedX(mesh), mesh, scene);
         } finally {
@@ -525,6 +585,11 @@ public final class RBSHook {
 
     public static void beforeMeshLoadedX(Object mesh) {
         KeepSkeleton.before(mesh);
+    }
+
+    /** the same call, with the processed scene: another mod's clothes keep some of their points (KeepRoom; never throws) */
+    public static void meshScene(Object mesh, Object scene) {
+        KeepRoom.capture(mesh, scene);
     }
 
     public static void afterMeshLoadedX(Object mesh) {
