@@ -81,6 +81,9 @@ final class Jiggle {
      *  an overweight belly); a little stiffer than the bust. Gain by weight: x0.6 at 50 kg, x1 at 80, x1.3 from 110 */
     static final float FREQ_BUTT = 3.0f, DAMP_BUTT = 0.26f, BUTT_UP = 1.0f, BUTT_FORWARD = 0.3f, MAX_LAG_BUTT = 0.05f;
     static final float BUTT_PLAYER = 0.8f;
+    /** a woman zombie's buttocks (and a bandit's: those are zombies): the same spring, softer like the zombie's bust,
+     *  by the weight of her body (Thin 52 kg x0.63 .. Obese x1.3); In4aPenny 2026-12-05 asked for it */
+    static final float BUTT_ZOMBIE = 0.6f;
     /** the bust and the belly under torso armour or a chest rig (players): those do not move with them (RBSJiggleBag)
      *  and hold them - a chest rig can cover the bust like a plate (user, 2026-11-08); no underwear boost
      *  under them either. The buttocks, thighs and arms keep their bounce */
@@ -638,6 +641,7 @@ final class Jiggle {
                 int var = (int) z[1];
                 gain = GAIN[var];
                 bust = female ? BUST_ZOMBIE : BUST_MALE[var];
+                if (female) butt = BUTT_ZOMBIE * buttPct * buttForKg(VARIANT_KG[var]);
                 model = RBSHook.zombieVariantModel(chr, female, var);     // an NPC: the HD add-on's, when there
             } else if (z[0] == 2 && players && !Boolean.FALSE.equals(sharedBody.get(chr))) {
                 gain = playerGain(chr);
@@ -1015,7 +1019,7 @@ final class Jiggle {
         j[8] = fr[4];
         j[9] = fr[5];
         j[10] = fr[6];
-        // the buttocks' own lag (women players): row 2 w up, row 3 w forward, mesh units (0: nothing)
+        // the buttocks' own lag (women: players, and zombies since 6.15): row 2 w up, row 3 w forward, mesh units (0: nothing)
         float tu = clamp(s.butt[0] * BUTT_UP * s.buttGain, MAX_LAG_BUTT), tf = clamp(s.butt[1] * BUTT_FORWARD * s.buttGain, MAX_LAG_BUTT);
         j[11] = tu * L;
         j[12] = fr[7];

@@ -135,6 +135,31 @@ final class PlayerFit {
      */
     private static volatile float[] gearCm = null;
     private static volatile Set<String> gear = Collections.emptySet();
+    /**
+     * The gear over other mods' clothes on Tomb's body (user, 2026-12-06: the chest rig and the canteen sank into another
+     * mod's open flannel at 130 kg - gearroom= counts only the room in clothes, not how far a piece the mod never measured
+     * hangs off the skin). gearunder= the models worn under the gear; for those this file keeps how far they reach off
+     * the skin now (KeepRoom.reach, their points with their maps at the weight now); the gear goes out to clear that by
+     * GEAR_MARGIN, by how far it sits off the skin itself: its own points (another mod's gear), gearown= (cm by
+     * Allowance.REGIONS, -1 unknown: the mod measured it when it built it), or its anchor (a rigid canteen).
+     */
+    private static volatile Set<String> gearUnder = Collections.emptySet();
+    private static volatile Map<String, float[]> gearOwn = Collections.emptyMap();
+    /** model -> {Integer version * 2 + sex, float[] reach by FitTable.BONES (cm off the skin now, NaN unknown)} */
+    private static final Map<String, Object[]> reachOf = new java.util.concurrent.ConcurrentHashMap<>();
+    /** bumped when a piece's reach changes: the gear's maps are worked out again */
+    private static volatile int reachGen;
+    /** SkinningData -> {KeepRoom.Cloud, float[] space} of a piece analysed by keepFor (for its reach) */
+    private static final Map<Object, Object[]> keepSrc = Collections.synchronizedMap(new WeakHashMap<>());
+    static final float GEAR_MARGIN = 0.3f;
+    /**
+     * A negative room (a piece's own extra, right-click, -30 .. +50 mm) pulls the piece in at most to FLOOR_MARGIN off
+     * the skin, by how far its closest quarter of points sits off it (user, 2026-12-06: -30 mm on a jacket's arms took the
+     * sleeves 1.5-2 cm into the arm, and with the skin hidden under the jacket the arms looked thin). Where that is known:
+     * other mods' pieces on Tomb's body (their points), the gear by gearown=.
+     */
+    static final float FLOOR_MARGIN = 0.3f;
+    private static int floorLogs, gearLogs;
     /** armroom= (cm): the clothes under a hanging arm, for ArmSpread (RealBodyShapeStyle.lua armRoom); 0 without */
     private static volatile float armRoomCm;
 
@@ -586,7 +611,10 @@ final class PlayerFit {
     private static float[][] mapsFor(Object player, Object data, int sex, boolean useTable) throws Exception {
         int key = version * 8 + (on ? 4 : 0) + sex * 2 + (useTable ? 1 : 0);
         Object[] c = mapsCache.get(data);
-        if (c != null && (Integer) c[0] == key && System.nanoTime() < (Long) c[2]) return (float[][]) c[1];
+        // (the gear's: also until what the pieces under it reach changes - c[3], the reachGen it used)
+        if (c != null && (Integer) c[0] == key && System.nanoTime() < (Long) c[2]
+                && (c.length < 4 || c[3] == null || (Integer) c[3] == reachGen)) return (float[][]) c[1];
+        int genUsed = reachGen;
         // Tomb's body worn (the mod sends its table only then): Tomb's own table for every piece - the ones made for
         // Tomb's body and the ones made on the game's body alike follow how Tomb's body grows (offline, a 115 kg
         // woman: the game's trousers 104 skin points out with the game body's table, 26 with Tomb's; Compatibility's
@@ -623,10 +651,12 @@ final class PlayerFit {
         float[] own = path == null ? null : pieceCm.get(path);    // this piece's extra (right-click), or none
         float[] room = roomOf(allowCm, own);                      // the body's, plus that
         float[] gc = gearCm;
+        boolean isGear = false;
         if (bodySuit(path)) {
             room = own;                                           // a body worn as clothes (fur): the skin, only its extra
         } else if (path != null && gc != null && gear.contains(path)) {
             room = roomOf(gc, own);                               // gear: what the clothes under it reach, plus its extra
+            isGear = true;
         } else if (path != null && over.contains(path) && Allowance.any(overCm) && bottomMoved(sex)) {   // a top over a moved bottom
             room = room.clone();
             for (int i = 0; i < room.length && i < overCm.length; i++) room[i] += overCm[i];
@@ -637,10 +667,18 @@ final class PlayerFit {
         // frame - another mod's in a space of its own would get the move of the wrong point)
         float[] mid = null, whole = null;
         float[] anc = path == null ? null : anchors.get(path);
-        if (room != null && anc != null && Allowance.any(room)) {
-            whole = Allowance.moveAt(sex, (int) anc[3], room, new float[]{ anc[0], anc[1], anc[2] });
+        // (2026-12-06, Tomb's body) how far this piece sits off the skin per bone (cm, NaN unknown): a negative room
+        // pulls it in at most to FLOOR_MARGIN off the skin, and gear goes out to clear the other mods' pieces under it
+        KeepRoom.Profile[] prof = tombTable != null ? tombProf[sex] : null;
+        float[] gapOwn = keep != null ? keep.loose : prof != null && path != null ? ownGap(path, sex) : null;
+        float[] extra = isGear && prof != null && gapOwn != null ? gearPush(path, sex, gapOwn) : null;
+        float[] floor = floors(gapOwn);
+        if (room != null && (floor != null || extra != null) && path != null) logRoomLimits(path, sex, room, floor, extra);
+        if (room != null && anc != null && Allowance.any(roomAt(room, gc, own, at(extra, (int) anc[3]), at(floor, (int) anc[3])))) {
+            int ab = (int) anc[3];
+            whole = Allowance.moveAt(sex, ab, roomAt(room, gc, own, at(extra, ab), at(floor, ab)), new float[]{ anc[0], anc[1], anc[2] });
             if (whole == null) room = null;                       // nothing moves that point: as it is
-        } else if (room != null && rigid(path) && Allowance.any(room)) {
+        } else if (room != null && rigid(path) && (Allowance.any(room) || extra != null)) {
             float[] bx = MeshInfo.box(player, data);
             String file = modelFile(path);
             if (bx != null && (file == null || file.toLowerCase(Locale.ROOT).endsWith(".x")))
@@ -667,9 +705,14 @@ final class PlayerFit {
                 a[7] += whole[1];
                 a[11] += whole[2];
                 any = true;
-            } else if (room != null && (mid != null ? Allowance.addAt(a, sex, b, room, mid) : Allowance.add(a, sex, b, room))) any = true;
+            } else if (room != null) {
+                float[] rb = roomAt(room, gc, own, at(extra, b), at(floor, b));
+                if (mid != null ? Allowance.addAt(a, sex, b, rb, mid) : Allowance.add(a, sex, b, rb)) any = true;
+            }
             if (any && changes(a)) byName.put(FitTable.BONES[b], a);
         }
+        // another mod's piece on Tomb's body (its points known): how far it reaches off the skin now, for the gear over it
+        if (keep != null && !isGear && path != null && prof != null) storeReach(path, sex, data, byName, table, plain, p);
         for (int i = 0; i + 1 < FitTable.ALIAS.length; i += 2) {
             float[] src = byName.get(FitTable.ALIAS[i + 1]);
             if (src != null) byName.put(FitTable.ALIAS[i], src);
@@ -699,8 +742,130 @@ final class PlayerFit {
         }
         // the model's name (or, on Tomb's body, its space) not found yet: asked again in a second (not every frame,
         // should it never be found)
-        mapsCache.put(data, new Object[]{ key, m, path != null && !keepLater ? Long.MAX_VALUE : System.nanoTime() + 1_000_000_000L });
+        mapsCache.put(data, new Object[]{ key, m, path != null && !keepLater ? Long.MAX_VALUE : System.nanoTime() + 1_000_000_000L,
+                isGear && prof != null ? (Object) genUsed : null });
         return m;
+    }
+
+    private static float at(float[] a, int i) {
+        return a == null || i < 0 || i >= a.length ? Float.NaN : a[i];
+    }
+
+    /** per bone: the floor of the room (cm <= 0) from how far the piece sits off the skin there, or null */
+    private static float[] floors(float[] gapOwn) {
+        if (gapOwn == null) return null;
+        float[] f = new float[gapOwn.length];
+        boolean any = false;
+        for (int b = 0; b < f.length; b++) {
+            f[b] = Float.isNaN(gapOwn[b]) ? Float.NaN : -Math.max(0f, gapOwn[b] - FLOOR_MARGIN);
+            if (!Float.isNaN(f[b])) any = true;
+        }
+        return any ? f : null;
+    }
+
+    /**
+     * How far a piece the patch has no points of sits off the skin, per bone (cm, NaN unknown): the mod's measure
+     * (gearown=, by region: a bone takes the closest of the regions its room moves), or null.
+     */
+    private static float[] ownGap(String path, int sex) {
+        float[] go = gearOwn.get(path);
+        if (go == null) return null;
+        float[] g = new float[FitTable.BONES.length];
+        boolean any = false;
+        for (int b = 0; b < g.length; b++) {
+            g[b] = Float.NaN;
+            for (int r = 0; r < go.length && r < Allowance.REGIONS.length; r++) {
+                if (Float.isNaN(go[r]) || !Allowance.touches(sex, r, b)) continue;
+                g[b] = Float.isNaN(g[b]) ? go[r] : Math.min(g[b], go[r]);
+            }
+            if (!Float.isNaN(g[b])) any = true;
+        }
+        return any ? g : null;
+    }
+
+    /**
+     * The gear's push per bone (cm, NaN none): the furthest the pieces under it reach off the skin now (reachOf, this
+     * shape and sex), plus GEAR_MARGIN, less how far the gear sits off the skin itself. null: nothing to clear.
+     */
+    private static float[] gearPush(String path, int sex, float[] gapOwn) {
+        int stamp = version * 2 + sex;
+        float[] e = null;
+        for (String u : gearUnder) {
+            if (u.equals(path)) continue;
+            Object[] r = reachOf.get(u);
+            if (r == null || (Integer) r[0] != stamp) continue;
+            float[] reach = (float[]) r[1];
+            for (int b = 0; b < reach.length && b < gapOwn.length; b++) {
+                if (Float.isNaN(reach[b]) || Float.isNaN(gapOwn[b])) continue;
+                float push = reach[b] + GEAR_MARGIN - gapOwn[b];
+                if (push <= 0f) continue;
+                if (e == null) {
+                    e = new float[FitTable.BONES.length];
+                    java.util.Arrays.fill(e, Float.NaN);
+                }
+                e[b] = Float.isNaN(e[b]) ? push : Math.max(e[b], push);
+            }
+        }
+        return e;
+    }
+
+    /** keeps how far this piece (another mod's, its points known) reaches off the skin with its maps now */
+    private static void storeReach(String path, int sex, Object data, Map<String, float[]> byName, float[][][] table,
+                                   float[][][] plain, float[] p) {
+        Object[] src = keepSrc.get(data);
+        if (src == null || tombProf[sex] == null) return;
+        int nb = FitTable.BONES.length;
+        float[][] maps = new float[nb][], skin = new float[nb][];
+        for (int b = 0; b < nb; b++) {
+            maps[b] = byName.get(FitTable.BONES[b]);
+            // the skin's own growth: the plain rows (the table's where a key has none), as keepRoom's
+            float[] a2 = IDENTITY.clone();
+            for (int k = 0; k < p.length && k < table.length; k++) {
+                if (p[k] == 0f || table[k] == null || b >= table[k].length || table[k][b] == null) continue;
+                float[] d = plain != null && k < plain.length && plain[k] != null && b < plain[k].length && plain[k][b] != null ? plain[k][b] : table[k][b];
+                for (int j = 0; j < 12; j++) a2[j] += p[k] * d[j];
+            }
+            skin[b] = a2;
+        }
+        float[] sp = (float[]) src[1];
+        float[] reach = KeepRoom.reach((KeepRoom.Cloud) src[0], sp.length == 0 ? null : sp, tombProf[sex], maps, skin, 0.75);
+        for (float v : reach) if (Float.isInfinite(v)) return;       // (NaN: too few points there - kept as unknown)
+        int stamp = version * 2 + sex;
+        Object[] old = reachOf.get(path);
+        boolean same = old != null && (Integer) old[0] == stamp && java.util.Arrays.equals((float[]) old[1], reach);
+        reachOf.put(path, new Object[]{ stamp, reach });
+        if (!same) {
+            reachGen++;
+            if (gearLogs++ < 20 && gearUnder.contains(path)) {
+                StringBuilder sb = new StringBuilder();
+                for (int b = 0; b < nb; b++) {
+                    if (Float.isNaN(reach[b])) continue;
+                    sb.append(sb.length() == 0 ? "" : ", ").append(FitTable.BONES[b].replace("Bip01_", ""))
+                            .append(String.format(Locale.ROOT, " %.1f", reach[b]));
+                }
+                RBSHook.log("rough fit: " + path + " reaches off the skin now (cm, the furthest quarter): " + sb + " - the gear over it clears that");
+            }
+        }
+    }
+
+    /** a line when a negative room is held at the skin, or the gear goes out over the pieces under it (a few each) */
+    private static void logRoomLimits(String path, int sex, float[] room, float[] floor, float[] extra) {
+        StringBuilder held = new StringBuilder(), pushed = new StringBuilder();
+        for (int b = 0; b < FitTable.BONES.length; b++) {
+            String bn = FitTable.BONES[b].replace("Bip01_", "");
+            float fl = at(floor, b);
+            if (!Float.isNaN(fl)) {
+                float lowest = 0f;
+                for (int r = 0; r < room.length; r++) if (Allowance.touches(sex, r, b)) lowest = Math.min(lowest, room[r]);
+                if (lowest < fl) held.append(held.length() == 0 ? "" : ", ").append(String.format(Locale.ROOT, "%s %.1f -> %.1f", bn, lowest, fl));
+            }
+            float ex = at(extra, b);
+            if (!Float.isNaN(ex)) pushed.append(pushed.length() == 0 ? "" : ", ").append(String.format(Locale.ROOT, "%s %.1f", bn, ex));
+        }
+        if (held.length() > 0 && floorLogs++ < 20)
+            RBSHook.log("room in clothes: " + path + " is pulled in only as far as it sits off the skin (cm, bone: asked -> held at): " + held);
+        if (pushed.length() > 0 && gearLogs++ < 20)
+            RBSHook.log("room in clothes: the gear " + path + " goes out over the other mods' clothes under it (cm, at least): " + pushed);
     }
 
     /**
@@ -740,6 +905,7 @@ final class PlayerFit {
             if (sp == null) return KEEP_LATER;                    // its space not told yet
             KeepRoom.Keep k = KeepRoom.analyse(cl, sp.length == 0 ? null : sp, tombProf[sex], kp[0] / 100f);
             r = k;
+            keepSrc.put(data, new Object[]{ cl, sp });           // (its reach for the gear over it: storeReach)
             if (keepLogs++ < 40) {
                 StringBuilder sb = new StringBuilder();
                 for (int b = 0; b < FitTable.BONES.length; b++) {
@@ -981,6 +1147,56 @@ final class PlayerFit {
     /** the gear's room (gearroom=): the most of the pieces under it - the body's + a piece's own + the tops' extra */
     static float[] gearValues(String v) { return rangeValues(v, 0f, 15f); }
 
+    /** one gearown= row (model|cm,... in Allowance.REGIONS order, negative: unknown -> NaN) into m */
+    static boolean gearOwnRow(String v, Map<String, float[]> m) {
+        int bar = v.lastIndexOf('|');
+        if (bar <= 0 || bar >= v.length() - 1) return false;
+        String path = MeshInfo.norm(v.substring(0, bar).trim());
+        if (path.isEmpty()) return false;
+        float[] out = new float[Allowance.REGIONS.length];
+        java.util.Arrays.fill(out, Float.NaN);
+        String[] parts = v.substring(bar + 1).split(",");
+        boolean any = false;
+        for (int i = 0; i < parts.length && i < out.length; i++) {
+            try {
+                float x = Float.parseFloat(parts[i].trim());
+                if (Float.isFinite(x) && x >= 0f) {
+                    out[i] = Math.min(x, 30f);
+                    any = true;
+                }
+            } catch (NumberFormatException ignored) {
+                // unknown
+            }
+        }
+        if (any) m.put(path, out);
+        return any;
+    }
+
+    /**
+     * The room this bone's map takes (cm by Allowance.REGIONS): room as worked out for the piece, the gear's push to
+     * clear what it sits on (extra cm, NaN none: then max(gearroom, extra) + its own extra in place of gearroom + own),
+     * and the floor (floor cm <= 0, NaN none: no part pulls the piece in further). The same array when nothing changes.
+     */
+    static float[] roomAt(float[] room, float[] gc, float[] own, float extra, float floor) {
+        if (room == null) return null;
+        float[] r = room;
+        if (!Float.isNaN(extra) && extra > 0f && gc != null) {
+            r = new float[room.length];
+            for (int i = 0; i < r.length; i++) {
+                r[i] = Math.max(i < gc.length ? gc[i] : 0f, extra) + (own != null && i < own.length ? own[i] : 0f);
+            }
+        }
+        if (!Float.isNaN(floor)) {
+            for (int i = 0; i < r.length; i++) {
+                if (r[i] < floor) {
+                    if (r == room) r = room.clone();
+                    r[i] = floor;
+                }
+            }
+        }
+        return r;
+    }
+
     private static float[] rangeValues(String v, float lo, float hi) {
         float[] out = new float[Allowance.REGIONS.length];
         String[] parts = v.split(",");
@@ -1034,7 +1250,8 @@ final class PlayerFit {
                 float[] al = new float[Allowance.REGIONS.length], ao = new float[Allowance.REGIONS.length];
                 Set<String> ov = new HashSet<>(), bo = new HashSet<>(), fi = new HashSet<>();
                 Map<String, float[]> an = new HashMap<>(), pc = new HashMap<>();
-                Set<String> ge = new HashSet<>();
+                Set<String> ge = new HashSet<>(), gu = new HashSet<>();
+                Map<String, float[]> go = new HashMap<>();
                 float[] gr = null;
                 float ar = 0f;
                 int tRows = 0, tBad = 0;
@@ -1068,6 +1285,8 @@ final class PlayerFit {
                         else if (key.equals("piece")) pieceRow(v, pc);
                         else if (key.equals("gearroom")) gr = gearValues(v);
                         else if (key.equals("gear") && !v.isEmpty()) ge.add(MeshInfo.norm(v));
+                        else if (key.equals("gearunder") && !v.isEmpty()) gu.add(MeshInfo.norm(v));
+                        else if (key.equals("gearown")) gearOwnRow(v, go);
                         else if (key.equals("armroom")) {
                             try {
                                 ar = Math.max(0f, Math.min(10f, Float.parseFloat(v)));
@@ -1088,10 +1307,15 @@ final class PlayerFit {
                 pieceCm = pc;
                 gear = ge;
                 gearCm = gr;
+                gearUnder = gu;
+                gearOwn = go;
                 if (gr != null && !ge.isEmpty()) {
                     StringBuilder sb = new StringBuilder("room in clothes, the gear on the clothes (the most of what it sits on):");
                     for (int i = 0; i < gr.length; i++) sb.append(String.format(Locale.ROOT, " %s %.1f cm", Allowance.REGIONS[i], gr[i]));
-                    RBSHook.log(sb.append(" - ").append(ge).toString());
+                    sb.append(" - ").append(ge);
+                    if (!gu.isEmpty()) sb.append(", over ").append(gu);
+                    if (!go.isEmpty()) sb.append(", measured gear: ").append(go.keySet());
+                    RBSHook.log(sb.toString());
                 }
                 if (!pc.isEmpty()) {
                     StringBuilder sb = new StringBuilder("room in clothes, extra for single pieces, on top of the body's:");

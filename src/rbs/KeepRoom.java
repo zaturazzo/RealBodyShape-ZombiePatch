@@ -98,7 +98,11 @@ final class KeepRoom {
         try {
             if (!ready) init(mesh, scene);
             if (failed) return;
-            if (!wanted((String) fFullPath.get(mesh))) return;
+            // (2026-12-06) the game sets fullPath only after onLoadedX (FileSystemImpl: handleResult -> this, then
+            // FileTask_LoadMesh.done sets it), so on a first load it is still null here: kept for now, sorted out by
+            // prune() / cloud() once the path is known. Checking it here (6.14) skipped every piece: none kept its room.
+            String fp = (String) fFullPath.get(mesh);
+            if (fp != null && !wanted(fp)) return;
             Object sm = fSkinned.get(scene);
             if (sm == null) return;                              // a static model
             if (fVertices == null) initSkinned(sm);
@@ -133,6 +137,7 @@ final class KeepRoom {
                     w[k * 4 + c] = Float.isFinite(wt) ? wt : 0f;
                 }
             }
+            prune();
             clouds.put(mesh, new Cloud(k, xyz, bone, w));
             if (captured++ == 0) RBSHook.log("keep room: other mods' clothes keep a copy of some of their points as they load (at most " + MAX_POINTS + " each)");
         } catch (Throwable t) {
@@ -160,8 +165,32 @@ final class KeepRoom {
         return -1;
     }
 
+    /** the points kept for a model - only another mod's (its path known by now) */
     static Cloud cloud(Object mesh) {
-        return mesh == null ? null : clouds.get(mesh);
+        if (mesh == null) return null;
+        Cloud c = clouds.get(mesh);
+        if (c != null && !keep(mesh)) {
+            clouds.remove(mesh);
+            return null;
+        }
+        return c;
+    }
+
+    /** false once the model's path is known and it is the game's or ours (true while it is still unknown) */
+    private static boolean keep(Object mesh) {
+        try {
+            String fp = fFullPath == null ? null : (String) fFullPath.get(mesh);
+            return fp == null || wanted(fp);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** the models kept while their path was unknown that turned out to be the game's or ours: dropped */
+    private static void prune() {
+        synchronized (clouds) {
+            clouds.keySet().removeIf(m -> m != null && !keep(m));
+        }
     }
 
     // ---------------- per piece and bone ----------------
@@ -287,6 +316,92 @@ final class KeepRoom {
             }
         }
         return o;
+    }
+
+    // ---------------- how far a piece sits off the skin (2026-12-06) ----------------
+
+    /** cm off the skin of the point x (body bind space) round this bone's profile: its distance from the bone less the skin's */
+    static float gapAt(Profile pr, float[] x) {
+        if (pr == null || x == null) return Float.NaN;
+        double u0 = 0, u1 = 0, u2 = 0;
+        for (int q = 0; q < 3; q++) {
+            double d = x[q] - pr.p[q];
+            u0 += pr.f[q] * d;
+            u1 += pr.f[3 + q] * d;
+            u2 += pr.f[6 + q] * d;
+        }
+        return (float) ((Math.hypot(u1, u2) - pr.radius(u0, u1, u2)) * 100.0);
+    }
+
+    /**
+     * Per body bone, how far the piece's points sit off the skin with the maps used now (cm, the q quantile of the
+     * points on that bone; NaN: too few): each point moved by its bone's map (maps[b], 12 floats, null: as it is), the
+     * skin under it (the profile's point on the same ray) by the skin's own growth (skin[b], null: as it is), both
+     * measured round the bone in its rest frame. The gear over the piece must clear it (user, 2026-12-06: the hanging
+     * gear sank into another mod's open flannel). c: the mesh's space -> the body's (MeshSpace), null for the body's own.
+     */
+    static float[] reach(Cloud cl, float[] c, Profile[] prof, float[][] maps, float[][] skin, double q) {
+        int nb = FitTable.BONES.length;
+        float[][] gaps = new float[nb][];
+        int[] ng = new int[nb];
+        float[] x = new float[3], xs = new float[3];
+        for (int k = 0; k < cl.n; k++) {
+            float px = cl.xyz[k * 3], py = cl.xyz[k * 3 + 1], pz = cl.xyz[k * 3 + 2];
+            if (c != null) {
+                x[0] = c[0] * px + c[1] * py + c[2] * pz + c[3];
+                x[1] = c[4] * px + c[5] * py + c[6] * pz + c[7];
+                x[2] = c[8] * px + c[9] * py + c[10] * pz + c[11];
+            } else {
+                x[0] = px;
+                x[1] = py;
+                x[2] = pz;
+            }
+            for (int j = 0; j < 4; j++) {
+                int b = cl.bone[k * 4 + j];
+                if (b < 0 || b >= nb || cl.w[k * 4 + j] <= 0.3f || prof[b] == null) continue;
+                Profile pr = prof[b];
+                double u0 = 0, u1 = 0, u2 = 0;
+                for (int r = 0; r < 3; r++) {
+                    double d = x[r] - pr.p[r];
+                    u0 += pr.f[r] * d;
+                    u1 += pr.f[3 + r] * d;
+                    u2 += pr.f[6 + r] * d;
+                }
+                double rad = Math.hypot(u1, u2);
+                if (rad < MIN_R) continue;
+                double kk = pr.radius(u0, u1, u2) / rad;
+                for (int r = 0; r < 3; r++) xs[r] = (float) (pr.p[r] + pr.f[r] * u0 + pr.f[3 + r] * kk * u1 + pr.f[6 + r] * kk * u2);
+                float g = (float) ((radial(pr, maps == null ? null : maps[b], x) - radial(pr, skin == null ? null : skin[b], xs)) * 100.0);
+                if (!Float.isFinite(g)) continue;
+                if (gaps[b] == null) gaps[b] = new float[64];
+                if (ng[b] == gaps[b].length) gaps[b] = Arrays.copyOf(gaps[b], ng[b] * 2);
+                gaps[b][ng[b]++] = g;
+            }
+        }
+        float[] out = new float[nb];
+        for (int b = 0; b < nb; b++) {
+            out[b] = Float.NaN;
+            if (ng[b] < 8) continue;
+            float[] gs = Arrays.copyOf(gaps[b], ng[b]);
+            Arrays.sort(gs);
+            out[b] = gs[(int) Math.floor(q * (gs.length - 1))];
+        }
+        return out;
+    }
+
+    /** the distance from the bone (its rest frame) of the point x after the map m (12 floats, null: none) */
+    private static double radial(Profile pr, float[] m, float[] x) {
+        double y0 = x[0], y1 = x[1], y2 = x[2];
+        if (m != null) {
+            y0 = m[0] * x[0] + m[1] * x[1] + m[2] * x[2] + m[3];
+            y1 = m[4] * x[0] + m[5] * x[1] + m[6] * x[2] + m[7];
+            y2 = m[8] * x[0] + m[9] * x[1] + m[10] * x[2] + m[11];
+        }
+        y0 -= pr.p[0];
+        y1 -= pr.p[1];
+        y2 -= pr.p[2];
+        double u1 = pr.f[3] * y0 + pr.f[4] * y1 + pr.f[5] * y2, u2 = pr.f[6] * y0 + pr.f[7] * y1 + pr.f[8] * y2;
+        return Math.hypot(u1, u2);
     }
 
     /** 4x4 inverse (row-major, Gauss-Jordan with pivoting), null when singular */

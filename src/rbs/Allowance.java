@@ -449,6 +449,13 @@ final class Allowance {
         return any ? t : null;
     }
 
+    /** the room of this region moves this bone's map (sex 0 women, 1 men) */
+    static boolean touches(int sex, int region, int bone) {
+        if (sex < 0 || sex >= PER_CM.length || region < 0 || region >= PER_CM[sex].length) return false;
+        float[][] s = PER_CM[sex][region];
+        return s != null && bone >= 0 && bone < s.length && s[bone] != null;
+    }
+
     static boolean any(float[] cm) {
         if (cm == null) return false;
         for (float v : cm) if (v != 0f) return true;
