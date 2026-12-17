@@ -6,7 +6,7 @@ import java.security.ProtectionDomain;
 
 /**
  * RealBodyShape zombie patch (local use only, not a Workshop item).
- * Eleven methods of seven game classes are redirected to RBSHook so zombies get their own bodies and heights, clothes
+ * Thirteen methods of nine game classes are redirected to RBSHook so zombies get their own bodies and heights, clothes
  * that are not the player's reshaped ones, and (optionally) missing limbs:
  *   ModelManager.getBodyModel(IsoGameCharacter)   -> getBodyModel$rbs       + RBSHook.getBodyModel(mgr, chr)
  *   ModelManager.newAdditionalModelInstance(...)   -> newAdditionalModelInstance$rbs + RBSHook.additionalModel(...)
@@ -20,6 +20,7 @@ import java.security.ProtectionDomain;
  *   ModelInstanceTextureCreator.init(visual, ...)  -> init$rbs               + RBSHook.textureCreatorInit(...)  (face layer)
  *   ModelMesh.onLoadedX(scene)                     -> onLoadedX$rbs          + RBSHook.meshLoadedX(mesh, scene) (reloads keep the anims)
  *   AssetManager.reload(asset, params)             -> reload$rbs             + RBSHook.assetReload(mgr, a, p)   (our models swapped in whole)
+ *   ModStorage.writer(name)                        -> writer$rbs             + StorageHook.storageWriter(st, n) (the game 42.23+: our model files)
  * Two ways to apply the same patch:
  *   1. classpath mode (default, used by zombie_patch.py / install.bat): rbs_patch.jar holds the pre-patched classes
  *      and is listed first in ProjectZomboid64.json "classpath", so it shadows the game's copies.
@@ -28,7 +29,7 @@ import java.security.ProtectionDomain;
  * The game files on disk are never modified.
  */
 public final class RBSAgent {
-    public static final String VERSION = "6.15";
+    public static final String VERSION = "6.17";
     static final String HOOK_CLASS = "rbs/RBSHook";
     static final String MODEL = "zombie/core/skinnedmodel/model/Model";
     static final String RENAMED_BODY = "getBodyModel$rbs";
@@ -41,6 +42,8 @@ public final class RBSAgent {
     static final String RENAMED_ROOT_CHILD = "transformRootChildBones$rbs";
     static final String RENAMED_LOADED_X = "onLoadedX$rbs";
     static final String RENAMED_RELOAD = "reload$rbs";
+    static final String RENAMED_STORAGE_WRITER = "writer$rbs";
+    static final String STORAGE_WRITER_CLASS = "zombie/Lua/LuaManager$GlobalObject$LuaFileWriter";
     static final String ADDITIONAL_DESC = "(Ljava/lang/String;Ljava/lang/String;Lzombie/characters/IsoGameCharacter;"
             + "Lzombie/core/skinnedmodel/animation/AnimationPlayer;Ljava/lang/String;)Lzombie/core/skinnedmodel/model/ModelInstance;";
     static final String CLOTHING_DESC = "(Lzombie/core/skinnedmodel/visual/ItemVisual;Lzombie/core/skinnedmodel/population/ClothingItem;)V";
@@ -51,7 +54,8 @@ public final class RBSAgent {
 
     /**
      * {class (internal name), method, descriptor, renamed-to, hook method, hook descriptor, cast class of the result
-     * (null for void)}. A class can appear more than once: its specs are applied one after another.
+     * (null for void), and the hook's class when it is not RBSHook}. A class can appear more than once: its specs are
+     * applied one after another.
      */
     static final String[][] SPECS = {
         { "zombie/core/skinnedmodel/ModelManager", "getBodyModel",
@@ -86,7 +90,15 @@ public final class RBSAgent {
         { "zombie/asset/AssetManager", "reload",
           "(Lzombie/asset/Asset;Lzombie/asset/AssetManager$AssetParams;)V", RENAMED_RELOAD,
           "assetReload", "(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)V", null },
+        { "zombie/Lua/ModStorage", "writer", "(Ljava/lang/String;)L" + STORAGE_WRITER_CLASS + ";", RENAMED_STORAGE_WRITER,
+          "storageWriter", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", STORAGE_WRITER_CLASS, "rbs/StorageHook" },
     };
+
+    /** a class only newer versions of the game have (the mod storage: 42.23+): an older game is patched without it */
+    static boolean mayBeMissing(String internalName) {
+        return "zombie/Lua/ModStorage".equals(internalName);
+    }
+
     static volatile boolean agentActive;
 
     public static void premain(String args, Instrumentation inst) {
@@ -121,7 +133,7 @@ public final class RBSAgent {
     static byte[] patchClass(String internalName, byte[] bytes) throws java.io.IOException {
         byte[] out = bytes;
         for (String[] s : SPECS) {
-            if (s[0].equals(internalName)) out = ClassPatcher.patch(out, s[1], s[2], s[3], HOOK_CLASS, s[4], s[5], s[6]);
+            if (s[0].equals(internalName)) out = ClassPatcher.patch(out, s[1], s[2], s[3], s.length > 7 ? s[7] : HOOK_CLASS, s[4], s[5], s[6]);
         }
         return out;
     }

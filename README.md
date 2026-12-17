@@ -3,8 +3,14 @@
 Unofficial companion for the Steam Workshop mod **[Real Body Shape](https://steamcommunity.com/sharedfiles/filedetails/?id=3830730496)**
 (Project Zomboid Build 42, Windows).
 
-The mod alone reshapes your character with its weight, diet and exercise. Some things cannot be done from Lua, and
-this patch adds them:
+> **The game updated to a new version (like 42.22 to 42.23)?** The patch is made from the game's own files on your PC,
+> so it has to be installed again: get the newest download from the **Releases** page and run `install.bat`. Updates
+> of the *mod* need no new download. If the game closes right as it starts after an update, this is why.
+> With ZombieBuddy you don't need to do any of this (see below).
+
+The mod reshapes your character with its weight, diet and exercise. Since the game's 42.23 update a mod can no longer
+write the body's files by itself, so **from 42.23 on the body needs this patch (v6.17 or newer) or the ZombieBuddy
+one**; before 42.23 the mod does it alone. Other things cannot be done from Lua at all, and the patch adds them:
 
 - **Zombie bodies:** the engine shares one body mesh between the player and all zombies, so without the patch every
   zombie copies your character's shape. With it, **each zombie and each corpse gets its own body (thin, normal, fat
@@ -55,8 +61,14 @@ this patch adds them:
   folder of the game's patched classes (`%USERPROFILE%\Zomboid\RealBodyShape\patch`, made from the player's own
   `projectzomboid.jar`). A Real Body Shape update brings the new code with the item; when it needs different changes
   to the game's classes, the patch remakes the folder in the background as the game starts and uses it from the next
-  start. Without the item, the copy of the code kept in the folder runs. `install.bat` is needed again only after a
-  game update (Steam rewrites `ProjectZomboid64.json`).
+  start. Without the item, the copy of the code kept in the folder runs. `install.bat` is needed again after a
+  **game** update, with the newest download (see section 5).
+- **Game 42.23 (v6.17, mod 0.4.9+):** your body and clothes follow your weight again on the game's 42.23 version. That
+  version took away the way mods wrote their model files; the patch now puts Real Body Shape's own model files (and
+  nothing else) into the mod's folder, as before. Already on v6.11 and the game starts? Nothing to download: let Steam
+  update the mod, start the game, close it and start it again once (the mod tells you when). Also: the patch's folder
+  is now replaced as the game closes, not while it runs (that could close the game on the first start after a mod
+  update), and it is always made new, so nothing of an older game version stays in it.
 - **Arms of a heavy body (v6.11, mod 0.4.0+):** each frame, the elbow, forearm, wrist and hand are compared with the
   trunk's outline at the character's weight, and the upper arm turns out about the shoulder by what is missing, plus
   the clothes under the arm. No turn when both hands are together or rest on the trunk's front or back (folded arms, a
@@ -72,8 +84,8 @@ this patch adds them:
 
 | | Mod only | Mod + patch |
 |---|---|---|
-| Player body follows weight, diet, exercise | yes | yes |
-| Vanilla 3D clothes, shoes, bags follow the body | yes | yes |
+| Player body follows weight, diet, exercise | before game 42.23 only | yes (game 42.23: v6.17, mod 0.4.9+) |
+| Vanilla 3D clothes, shoes, bags follow the body | before game 42.23 only | yes (game 42.23: v6.17, mod 0.4.9+) |
 | Other mods' 3D clothes (no data in the mod) | keep their size | follow the body roughly (v6.7, mod 0.3.8+, the optional mod Real Body Shape - Other Mods' Clothes on) |
 | Women's floor-sitting poses | yes | yes, and skirts lie over the lap |
 | Head look | no | your character looks at zombies in sight; zombies chasing you look back |
@@ -88,7 +100,7 @@ this patch adds them:
 ## 1. Requirements
 
 - Windows, Steam version of Project Zomboid **Build 42** (developed on 42.21).
-- The **Real Body Shape** Workshop item, version **0.3.4 or newer** (the physics needs the shader it ships; 0.3.9 for the hair sway and the Sandbox options). It
+- The **Real Body Shape** Workshop item, version **0.3.4 or newer** (the physics needs the shader it ships; 0.3.9 for the hair sway and the Sandbox options; **0.4.9 for game 42.23**). It
   contains four mods: **Real Body Shape**, **Real Body Shape - Zombie Bodies** (zombie body variants and heights),
   **Real Body Shape - Zombie Dismemberment** (optional: missing limbs) and **Real Body Shape - zombie patch through
   ZombieBuddy** (only for ZombieBuddy users, see above). With this download, enable the first two, and the third if
@@ -108,15 +120,13 @@ this patch adds them:
 3. Double-click **`install.bat`**. A console window shows what happens:
    ```
    game     : D:\SteamLibrary\steamapps\common\ProjectZomboid
-   patched  : zombie/core/skinnedmodel/ModelManager (66343 -> 67170 bytes)
-   patched  : zombie/core/skinnedmodel/visual/HumanVisual (30333 -> 30567 bytes)
-   patched  : zombie/core/skinnedmodel/animation/AnimationPlayer (64133 -> 64870 bytes)
-   patched  : zombie/core/skinnedmodel/advancedanimation/AnimatedModel (49592 -> 50163 bytes)
-   patched  : zombie/core/textures/SmartTexture (23142 -> 23282 bytes)
-   patched  : zombie/core/skinnedmodel/model/ModelInstanceTextureCreator (24056 -> 24383 bytes)
-   verified : ... (the same six classes)
-   written  : C:\Users\<you>\Zomboid\RealBodyShape\rbs_patch.jar (214 KB)
-   launcher : C:/Users/<you>/Zomboid/RealBodyShape/rbs_patch.jar added first in "classpath" of D:\...\ProjectZomboid64.json
+   patched  : zombie/core/skinnedmodel/ModelManager (... bytes)
+   ...        (nine classes on game 42.23; on an older game one line says "skipped")
+   verified : ... (the same classes)
+   written  : C:\Users\<you>\Zomboid\RealBodyShape\patch.new (... files)
+   in place : C:\Users\<you>\Zomboid\RealBodyShape\patch
+   our code : ...\workshop\content\108600\3830730496\...\rbs_core.jar (the Workshop item: updated by Steam)
+   launcher : ...rbs_core.jar + C:/Users/<you>/Zomboid/RealBodyShape/patch added first in "classpath" of D:\...\ProjectZomboid64.json
    backup   : D:\...\ProjectZomboid64.json.rbs_backup
    DONE. Start the game, enable the mods 'Real Body Shape' and 'Real Body Shape - Zombie Bodies' (+ 'Zombie Dismemberment' if you like), then check console.txt for '[RBS hook] ready'.
    ```
@@ -131,10 +141,10 @@ this patch adds them:
 5. Walk around: zombies now come in different builds and heights, and your character looks at the ones in sight.
 
 ### What exactly was changed on your PC
-- `%USERPROFILE%\Zomboid\RealBodyShape\rbs_patch.jar` – created. It contains six game classes patched
-  **on your machine from your own `projectzomboid.jar`** plus the small hook (`rbs/*.class`). Nothing of the
-  game is included in the download itself.
-- `<game>\ProjectZomboid64.json` – one entry added first in `"classpath"`. The original file is kept as
+- `%USERPROFILE%\Zomboid\RealBodyShape\patch` – created. It contains the game classes patched
+  **on your machine from your own `projectzomboid.jar`**, the other classes of the same packages unchanged, and a copy
+  of the small hook (`rbs/*.class`). Nothing of the game is included in the download itself.
+- `<game>\ProjectZomboid64.json` – two entries added first in `"classpath"` (the Workshop item's `rbs_core.jar` and that folder). The original file is kept as
   `ProjectZomboid64.json.rbs_backup`. Nothing else in the game folder is touched.
 
 ## 3. Check that it is active
@@ -236,16 +246,26 @@ visible. Zombies that look identical (same outfit, hair, skin and hair colour) s
 
 ## 5. After a game update
 
-Steam usually rewrites `ProjectZomboid64.json` when the game updates, which **removes the patch automatically** – the game
-starts normally, zombies just share the player's body again. `status.bat` then says `patch NOT installed` or
-`STALE` (the game's classes changed). Simply run `install.bat` again: it rebuilds `rbs_patch.jar` from the new
-game version. If the game's internals changed too much, `install.bat` stops with a clear error and nothing is
-installed.
+When the **game** gets a new version, install the patch again: **get the newest download from the Releases page, close
+the game and run `install.bat`.** The patch holds copies of the game's own classes, made on your PC from the version
+you had, and they have to match the version you have now. What you see until then is one of these:
+
+- The game closes right as it starts (as with 42.22 to 42.23). Nothing is broken: run the new `install.bat`, or delete
+  the folder `Zomboid\RealBodyShape` in your user folder to play without the patch for now.
+- The game starts and the patch is gone: Steam rewrote `ProjectZomboid64.json`.
+- The game starts and the patch still works: it noticed the new version and remakes its folder by itself, in use from
+  the next start (v6.17).
+
+Use the newest download rather than an old one you kept: an older `install.bat` can leave classes of the last game
+version in the folder. `status.bat` says `STALE` when the patch does not match the game. If the game's internals
+changed too much, `install.bat` stops with a clear error and nothing is installed; a new version of the patch will follow.
+
+An update of the **mod** (Real Body Shape on the Workshop) needs no new download.
 
 ## 6. Uninstall
 
 Close the game and run **`uninstall.bat`**. It removes the classpath entry; the game starts exactly as before.
-The jar in `%USERPROFILE%\Zomboid\RealBodyShape\` can stay or be deleted. If something ever goes wrong you can also
+The folder `%USERPROFILE%\Zomboid\RealBodyShape\` can stay or be deleted. If something ever goes wrong you can also
 restore `ProjectZomboid64.json.rbs_backup` by hand.
 
 ## 7. Troubleshooting
@@ -255,13 +275,16 @@ restore `ProjectZomboid64.json.rbs_backup` by hand.
 | `Project Zomboid folder not found` | Non-Steam install or unusual library path. Run `install.bat "<game folder>"`. |
 | `ERROR: the JVM rejected the patched class ...` | Unsupported game version. Nothing was installed – report the game version. |
 | `class ... not found in projectzomboid.jar` | Same: the game changed; wait for a patch update. |
+| The game closes right at the start after a game update | The patch was made for the version before. Get the newest download and run `install.bat`, or delete the folder `Zomboid\RealBodyShape` in your user folder to play without the patch. |
+| Zombies have their own heights, but your body and clothes don't change (game 42.23) | The patch or the mod is older than the game needs: patch v6.17 and Real Body Shape 0.4.9 or newer. After an update, start the game, close it and start it once more. |
+| `the patch folder ... could not be replaced` | The game is still running. Close it and run `install.bat` again. |
 | The game closes right at the start, `console.txt` says "signer information" | The patch is older than v6.6 and the game is 42.22.2 or newer. Run `install.bat` from v6.6, or delete the folder `Zomboid\RealBodyShape` in your user folder to play without the patch. |
 | Game does not start after install | Run `uninstall.bat` (or restore the `.rbs_backup`). Then post `console.txt`. |
 | No `[RBS hook]` lines in `console.txt` | The game was started before `install.bat` finished, or the launcher was reset by a game update. Run `status.bat`, then `install.bat`. |
 | `uninstall.bat` of v5 said `nothing to change` | ZombieBuddy's installer rewrites `ProjectZomboid64.json` with the classpath on one line, which v5 could not edit. Use the `uninstall.bat` of v6. |
 | `[RBS hook] jiggle: shader RBSJiggle not found` | The Real Body Shape mod is older than 0.3.4. Update it (Workshop). |
 | `[RBS hook] WARNING model script RBS_Zombie... not found` | The mod *Real Body Shape - Zombie Bodies* is not enabled. |
-| `[RBS hook] WARNING the game's classes changed ... STALE` | Game updated while the old jar stayed in the launcher (rare). Run `install.bat`. |
+| `[RBS hook] WARNING the game's classes changed ... STALE` | Game updated while the old folder stayed in the launcher. Get the newest download and run `install.bat`. |
 | Zombies still look like the player | Check the console lines in section 3; corpses created before the patch keep their old look until redrawn. |
 | Skeleton zombies unchanged | Intended – skeletons use their own mesh. |
 
@@ -274,12 +297,17 @@ restore `ProjectZomboid64.json.rbs_backup` by hand.
   only body is a call to `rbs.RBSHook` (which calls the original). The new body has no branches, so no StackMapTable
   is needed and the JVM verifier accepts it; the installer defines the patched classes in a throw-away class loader
   to prove it before writing anything.
-- `rbs_patch.jar` (patched classes + hook) is listed **first** in the launcher's classpath, so the JVM loads these
-  copies instead of the game's – nothing in the game folder is modified.
+- The patch folder (patched classes, the rest of their packages, a copy of the hook) is listed **first** in the
+  launcher's classpath, after the Workshop item's `rbs_core.jar` (the hook), so the JVM loads these copies instead of
+  the game's – nothing in the game folder is modified.
+- **Game 42.23 (v6.17):** `getModFileWriter` is gone, and what a mod writes through its mod storage is never searched for
+  models. `ModStorage.writer(name)` is hooked (`rbs.StorageHook`, `rbs.ModFiles`): only names the mod asks for as
+  `rbs_built/<one of our mods>/media/models_X/....x` (or `.fbx`), and only from our own mods' storage, are written into
+  that mod's folder. Every other file of every mod goes where the game puts it.
 - `RBSHook` uses only public game methods through reflection. For a zombie it asks the script manager for
   `RBS_Zombie{Female,Male}_{Thin,Normal,Fat,Obese}` – model scripts and meshes from the *Real Body Shape - Zombie Bodies*
   mod – and otherwise calls the original method. Any failure falls back to the original behaviour.
-- The jar stores SHA-256 hashes of the game classes it was built from; both `status.bat` and the hook at runtime
+- The folder stores SHA-256 hashes of the game classes it was built from; both `status.bat` and the hook at runtime
   compare them with the installed game and warn when they differ.
 - **Missing limbs (v5):** `AnimationPlayer.getSkinTransforms(SkinningData)` returns the per-bone matrix palette
   that skins a mesh. For a zombie flagged by the *Zombie Dismemberment* mod, `rbs.Limbs` overwrites the matrices of
@@ -325,7 +353,7 @@ restore `ProjectZomboid64.json.rbs_backup` by hand.
 - **Face layer (prepared, v6):** `SmartTexture.calculate()` and `ModelInstanceTextureCreator.init(...)` are hooked so a
   later version of the mod can add a finer face layer to player skins. Without the layer files nothing happens.
 - **ZombieBuddy build:** the same runtime classes, renamed to the package `rbszb` and loaded by ZombieBuddy with
-  Byte Buddy advice on the same ten methods (`zb/`). The classpath copy checks whether that build is running and then
+  Byte Buddy advice on the same methods (`zb/`). The classpath copy checks whether that build is running and then
   only passes calls through, so the two never apply twice.
 
 ## 9. FAQ
@@ -357,7 +385,7 @@ build.bat            -> dist\rbs_agent.jar  and  RealBodyShapeZombiesPatch-vN.zi
 Sources: `src/rbs/` – `ClassPatcher` (class-file rewriter), `RBSAgent` (patch specs, also usable as `-javaagent`
 with a plain `java.exe`), `RBSHook` (runtime logic), `Limbs` (missing limbs, v5), `Fit` / `FitTable` / `Clean`
 (zombie clothes, v5), `Height`, `HeadLook`, `Jiggle`, `FaceLayer` (v6), `MakePatch` (installer), `Marker`,
-`PatchTest` / `CpCheck` / `VerifyLoader` (offline checks). `zb/` – the ZombieBuddy patches (`rbszb/Patches.java`)
+`PatchUpdate` (remakes the patch folder), `StorageHook` / `ModFiles` (game 42.23), `PatchTest` / `CpCheck` / `VerifyLoader` (offline checks). `zb/` – the ZombieBuddy patches (`rbszb/Patches.java`)
 and their offline check; that jar is built against the game and ZombieBuddy jars and ships in the Workshop item.
 The GitHub Actions workflow builds the same zip on every push so the released jar can be reproduced from source.
 
@@ -368,6 +396,11 @@ MIT – see `LICENSE`. Project Zomboid is a trademark of The Indie Stone; this p
 ---
 
 # (TH) คู่มือภาษาไทย
+
+> **เกมเปลี่ยนเวอร์ชัน (เช่น 42.22 เป็น 42.23)?** ต้องลงแพตช์ใหม่: โหลดตัวล่าสุดจากหน้า **Releases** แล้วรัน `install.bat` เพราะแพตช์สร้างจากไฟล์เกมในเครื่องคุณ
+> ส่วน mod อัปเดตไม่ต้องโหลดใหม่ ถ้าเกมปิดเองตอนเปิดหลังเกมอัปเดต สาเหตุคือข้อนี้ คนที่ใช้ ZombieBuddy ไม่ต้องทำอะไร
+>
+> ตั้งแต่เกม 42.23 ตัวละครจะอ้วน/ผอมได้ต้องมีแพตช์นี้ (v6.17 ขึ้นไป, mod 0.4.9 ขึ้นไป) หรือใช้ผ่าน ZombieBuddy
 
 ## มันทำอะไร
 ปกติเกมใช้โมเดลร่างกาย "ตัวเดียว" ร่วมกันทั้งผู้เล่นและซอมบี้ทุกตัว mod Real Body Shape จึงทำให้ซอมบี้อ้วน/ผอมตามผู้เล่น
@@ -385,21 +418,21 @@ MIT – see `LICENSE`. Project Zomboid is a trademark of The Indie Stone; this p
 
 ## ต้องมีอะไร
 - Windows + Project Zomboid Build 42 (Steam)
-- Workshop item **Real Body Shape 0.3.4** ขึ้นไป เปิด Real Body Shape กับ **Real Body Shape - Zombie Bodies**
+- Workshop item **Real Body Shape 0.3.4** ขึ้นไป (เกม 42.23 ต้องใช้ 0.4.9 ขึ้นไป) เปิด Real Body Shape กับ **Real Body Shape - Zombie Bodies**
   และ **Real Body Shape - Zombie Dismemberment** ถ้าต้องการแขน/ขาขาด
 - **ไม่ต้องลง Java** ใช้ Java ที่มากับเกม (`jre64`)
 
 ## ติดตั้ง
 1. ดาวน์โหลด zip จากหน้า Releases แตกไว้ที่ไหนก็ได้
 2. **ปิดเกม**
-3. ดับเบิลคลิก `install.bat` → หน้าต่างดำจะพิมพ์ `patched` 6 บรรทัด, `verified` 6 บรรทัด, `written`, `launcher`, `DONE`
+3. ดับเบิลคลิก `install.bat` → หน้าต่างดำจะพิมพ์ `patched` กับ `verified` หลายบรรทัด, `written`, `in place`, `launcher`, `DONE`
    ถ้าขึ้น `Project Zomboid folder not found` ให้เปิด cmd แล้วรัน `install.bat "D:\...\steamapps\common\ProjectZomboid"`
    อัปเดตจากเวอร์ชันเก่า: รัน `install.bat` ตัวใหม่ได้เลย มันแทนของเดิมให้
 4. เปิดเกม → Mods → เปิดทั้ง Real Body Shape และ Real Body Shape - Zombie Bodies (จะเปิด Zombie Dismemberment ด้วยก็ได้) → โหลดเซฟ
 5. เช็คใน `%USERPROFILE%\Zomboid\console.txt` ต้องมี `[RBS hook] ready (classpath) v6.7 ...` และ `[RealBodyShape] zombie bodies: patch active`
 
-สิ่งที่ถูกแก้ในเครื่อง: สร้าง `%USERPROFILE%\Zomboid\RealBodyShape\rbs_patch.jar` (สร้างจาก `projectzomboid.jar` ของคุณเอง)
-และเติม 1 รายการหน้า `"classpath"` ใน `ProjectZomboid64.json` ของเกม (สำรองไฟล์เดิมเป็น `.rbs_backup`) ไม่แตะไฟล์อื่นของเกมเลย
+สิ่งที่ถูกแก้ในเครื่อง: สร้างโฟลเดอร์ `%USERPROFILE%\Zomboid\RealBodyShape\patch` (สร้างจาก `projectzomboid.jar` ของคุณเอง)
+และเติม 2 รายการหน้า `"classpath"` ใน `ProjectZomboid64.json` ของเกม (สำรองไฟล์เดิมเป็น `.rbs_backup`) ไม่แตะไฟล์อื่นของเกมเลย
 
 ## ตั้งค่า
 ทุกค่าอยู่ใน `RealBodyShape.lua` ของ mod: `RealBodyShape.ZOMBIES` (สัดส่วนซอมบี้ ผอม 15 / ปกติ 55 / อ้วน 22 / อ้วนมาก 8),
@@ -412,7 +445,9 @@ MIT – see `LICENSE`. Project Zomboid is a trademark of The Indie Stone; this p
 สัดส่วนแก้ได้ที่ `RealBodyShape.LIMBS` ใน `RealBodyShapeLimbs.lua` (`enabled = false` = ปิด) ถ้าไม่มีแพตช์จะเห็นแค่เลือดกับการคลาน แขนขายังอยู่
 
 ## เกมอัปเดต
-Steam จะเขียน `ProjectZomboid64.json` ทับ แพตช์หลุดเองแบบปลอดภัย (เกมเปิดได้ปกติ) รัน `install.bat` อีกครั้ง มันจะสร้าง jar ใหม่ให้ตรงเวอร์ชัน
+พอเกมเปลี่ยนเวอร์ชัน ให้ **โหลดตัวล่าสุดจากหน้า Releases ปิดเกม แล้วรัน `install.bat`** อย่าใช้ไฟล์เก่าที่เก็บไว้ (ตัวเก่าอาจทิ้งไฟล์ของเกมเวอร์ชันก่อนไว้)
+ถ้าเกมปิดเองตอนเปิด ไม่มีอะไรพัง ลงใหม่ก็หาย หรือลบโฟลเดอร์ `Zomboid\RealBodyShape` เพื่อเล่นแบบไม่มีแพตช์ไปก่อน
+ส่วน mod Real Body Shape อัปเดตบน Workshop ไม่ต้องโหลดใหม่
 `status.bat` ใช้ดูว่าแพตช์ยังตรงกับเกมหรือไม่
 
 ## ถอด

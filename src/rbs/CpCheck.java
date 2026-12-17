@@ -12,7 +12,14 @@ public final class CpCheck {
         int bad = 0;
         for (String[] spec : RBSAgent.SPECS) {
             String cn = spec[0].replace('/', '.');
-            Class<?> c = Class.forName(cn, false, CpCheck.class.getClassLoader());
+            Class<?> c;
+            try {
+                c = Class.forName(cn, false, CpCheck.class.getClassLoader());
+            } catch (ClassNotFoundException e) {
+                if (!RBSAgent.mayBeMissing(spec[0])) throw e;
+                System.out.println(cn + ": not in this version of the game");
+                continue;
+            }
             System.out.println(cn + " from: " + c.getProtectionDomain().getCodeSource().getLocation());
             boolean orig = false, renamed = false;      // by name: the game may have other overloads of the method
             for (Method m : c.getDeclaredMethods()) {

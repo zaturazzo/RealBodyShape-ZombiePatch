@@ -1,11 +1,16 @@
-# Real Body Shape – patch v6.11 (Project Zomboid Build 42, Windows)
+# Real Body Shape – patch v6.17 (Project Zomboid Build 42, Windows)
 
-Unofficial companion for the Steam Workshop item **Real Body Shape** (id 3830730496, version 0.3.4 or newer; 0.3.6 for stiff bags and armour; 0.3.9 for the hair and the Sandbox options; 0.3.10 for Room in clothes and cut limbs; 0.4.0 for the arms of a heavy body and the new bodies), which
+Unofficial companion for the Steam Workshop item **Real Body Shape** (id 3830730496, version 0.3.4 or newer; 0.3.6 for stiff bags and armour; 0.3.9 for the hair and the Sandbox options; 0.3.10 for Room in clothes and cut limbs; 0.4.0 for the arms of a heavy body and the new bodies; **0.4.9 for game 42.23**), which
 contains *Real Body Shape*, *Real Body Shape - Zombie Bodies*, *Real Body Shape - Zombie Dismemberment*,
 *Real Body Shape - zombie patch through ZombieBuddy* and a few more optional mods.
-**Install once (new in v6.11):** you no longer need a new zip when Real Body Shape updates. The patch's code now
-comes inside the Real Body Shape Workshop item, which Steam keeps up to date; see Quick install below.
+**When the mod updates:** nothing to download. The patch's code comes inside the Real Body Shape Workshop item, which
+Steam keeps up to date.
+**When the GAME updates to a new version** (like 42.22 to 42.23): get the newest zip from the page below and run
+`install.bat` again. The patch is made from the game's own files on your PC and has to match your version.
 
+- New in v6.17 (with Real Body Shape 0.4.9): on game 42.23 your body and clothes follow your weight again. On that version
+  the body needs the patch (this one or the ZombieBuddy one). After a mod update the patch's folder is now replaced as
+  the game closes, not while it runs, which could close the game on the first start.
 - New in v6.11 (with Real Body Shape 0.4.0): a heavy character's arms hang out from the body by the pose instead of
   sinking into the waist and the clothes; other mods' clothes follow the new body shapes; companions from NPC mods
   get 14 body sizes by weight; room for a single piece goes from -3 to +5 cm; a character keeps its shape until the
@@ -50,24 +55,27 @@ Full manual, troubleshooting and source code: https://github.com/zaturazzo/RealB
    not found: `install.bat "D:\path\to\steamapps\common\ProjectZomboid"`. Updating from an older version: just run
    it, it replaces the old entry.
 
-   **This download is needed once.** New versions of the patch come with the Workshop item, which Steam keeps up
-   to date. When a new version changes more of the game, the patch remakes its folder by itself as the game starts
-   and uses it from the next start. Without the Workshop item (unsubscribed, still downloading), the copy kept in
-   the folder is used, so the game always starts.
+   **New versions of the mod need no new download:** they come with the Workshop item, which Steam keeps up
+   to date. When a new version changes more of the game, the patch remakes its folder by itself while you play, puts
+   it in place as the game closes and uses it from the next start (the mod tells you to restart once).
+   Without the Workshop item (unsubscribed, still downloading), the copy kept in the folder is used.
 3. Start the game, enable *Real Body Shape* and *Real Body Shape - Zombie Bodies* (plus *Zombie Dismemberment* if you
-   want), load your save. `%USERPROFILE%\Zomboid\console.txt` should contain `[RBS hook] ready (classpath) v6.11 ...` and
+   want), load your save. `%USERPROFILE%\Zomboid\console.txt` should contain `[RBS hook] ready (classpath) v6.17 ...` and
    `[RealBodyShape] zombie bodies: patch active (classpath), Zombie Bodies mod on`.
 
 - `status.bat` – what is installed, and whether the patch still matches the game version.
 - `uninstall.bat` – removes the patch again (the game starts exactly as before).
-- After a game update, run `install.bat` again (the same files, no new download: Steam rewrites
-  `ProjectZomboid64.json` when the game updates, which removes the entries). If the game closes right at the start, install the newest patch (v6.6 or later is needed for game 42.22.2), or delete the folder `Zomboid\RealBodyShape` in your user folder to play without the patch.
+- After the game updated to a new version: **get the newest zip and run its `install.bat`** (game closed). If the game
+  closes right as it starts, this is why; nothing is broken. Until then you can delete the folder
+  `Zomboid\RealBodyShape` in your user folder to play without the patch.
 - Settings: the zombie mix (by sex and line of work), zombie heights and limb rates are Sandbox options of
   Zombie Bodies and Zombie Dismemberment (Real Body Shape 0.3.9+); body style and muscle are in Options > Mods >
   Real Body Shape. `JIGGLE` and `LOOK` are still in the mod's `RealBodyShape.lua`.
 
 ## (TH) ติดตั้งแบบย่อ
-Subscribe Real Body Shape (0.3.4+) → ปิดเกม → รัน `install.bat` → เปิดเกม เปิด mod Real Body Shape + Zombie Bodies (และ Zombie Dismemberment ถ้าต้องการ) → โหลดเซฟ
+Subscribe Real Body Shape (เกม 42.23 ต้อง 0.4.9 ขึ้นไป) → ปิดเกม → รัน `install.bat` → เปิดเกม เปิด mod Real Body Shape + Zombie Bodies (และ Zombie Dismemberment ถ้าต้องการ) → โหลดเซฟ
 ใช้ ZombieBuddy อยู่แล้วไม่ต้องใช้ zip นี้ เปิด mod "zombie patch through ZombieBuddy" แทน
-โหลด zip นี้ครั้งเดียวพอ: แพตช์รุ่นใหม่มากับ item บน Workshop (Steam อัปเดตให้เอง) ถ้าไม่มี item ก็ใช้สำเนาในโฟลเดอร์ `Zomboid\RealBodyShape\patch` เกมเปิดได้เสมอ
-ถอดด้วย `uninstall.bat`, ดูสถานะด้วย `status.bat`, เกมอัปเดตแล้วรัน `install.bat` ซ้ำ ไม่ต้องลง Java เพิ่ม คู่มือละเอียดอยู่ในหน้า GitHub
+mod อัปเดต: ไม่ต้องโหลดใหม่ แพตช์รุ่นใหม่มากับ item บน Workshop (Steam อัปเดตให้เอง) ในเกมจะบอกให้ปิดเปิดเกมใหม่ 1 ครั้งถ้าจำเป็น
+**เกมเปลี่ยนเวอร์ชัน (เช่น 42.22 เป็น 42.23): ต้องโหลด zip ล่าสุดแล้วรัน `install.bat` ใหม่** ถ้าเกมปิดเองตอนเปิด สาเหตุคือข้อนี้
+ถ้าไม่มี item ก็ใช้สำเนาในโฟลเดอร์ `Zomboid\RealBodyShape\patch` แทน
+ถอดด้วย `uninstall.bat`, ดูสถานะด้วย `status.bat` ไม่ต้องลง Java เพิ่ม คู่มือละเอียดอยู่ในหน้า GitHub

@@ -13,10 +13,13 @@ import java.nio.file.Paths;
  * Steam updates with the mod) and the patch folder ~/Zomboid/RealBodyShape/patch (the game classes patched on the
  * player's computer, plus a copy of our code from install time for when the item is not there). A new version of our
  * code therefore arrives with the mod; only when it patches other game methods than the folder was made for
- * (RBSAgent.SPECS, hashed into rbs/specs.sha256) must the folder be made again. That is done here, as the game starts,
- * in the background, from the game's own projectzomboid.jar - in use from the next start (the classes this start
- * loaded stay as they were). Our code's copy in the folder is refreshed with it, so the fallback can always run what
- * the patched classes call.
+ * (RBSAgent.SPECS, hashed into rbs/specs.sha256), or the game's own classes changed and it still starts, must the
+ * folder be made again. That is done here, as the game starts, in the background, from the game's own
+ * projectzomboid.jar, beside the folder in use (patch.new); it takes the folder's place as the game closes and is in
+ * use from the next start. Not while the game runs (6.17): the new folder can hold packages the old one did not have
+ * (zombie.Lua), and the JVM closes the game when a package it loaded from the signed game jar goes on from here.
+ * Our code's copy in the folder is refreshed with it, so the fallback can always run what the patched classes call.
+ * A game update that keeps the old folder from starting at all is out of reach here: the player installs again.
  *
  * The rule that makes this safe: the hook methods RBSHook offers the patched game classes are never removed or
  * changed, only new ones added - a folder made by an older version keeps working with a newer rbs_core.jar.
@@ -52,22 +55,59 @@ final class PatchUpdate {
             Path f = dir.resolve("rbs/specs.sha256");
             String have = Files.exists(f) ? new String(Files.readAllBytes(f), StandardCharsets.UTF_8).trim() : "";
             String want = MakePatch.specsHash();
-            if (want.equals(have)) {
-                RBSHook.log("patch folder up to date with our code (" + codeSource() + ")");
+            boolean sameSpecs = want.equals(have);
+            Path gameJar = gameJar(cp);
+            if (sameSpecs && (gameJar == null || MakePatch.madeFrom(gameJar, dir))) {
+                RBSHook.log("patch folder up to date with our code and the game (" + codeSource() + ")");
                 return;
             }
-            Path gameJar = gameJar(cp);
             if (gameJar == null) {
                 RBSHook.warn("patch folder: our code patches other game methods than it was made for, but projectzomboid.jar is not on the classpath - run install.bat again");
                 return;
             }
-            RBSHook.log("patch folder: our code (" + codeSource() + ") patches other game methods than the folder was made for - making it again from " + gameJar);
-            MakePatch.buildPatchDir(gameJar, dir, MakePatch.ownClasses(), true);
-            RBSHook.log("patch folder made again: the new parts of the patch work from the next start of the game");
+            RBSHook.log("patch folder: " + (sameSpecs ? "the game's classes changed since it was made"
+                    : "our code (" + codeSource() + ") patches other game methods than the folder was made for") + " - making it again from " + gameJar);
+            Path made = MakePatch.stagedDir(dir);
+            if (ready(made, want, gameJar)) RBSHook.log("patch folder: the new one is there from last time (the game did not close normally)");
+            else made = MakePatch.buildPatchDir(gameJar, dir, MakePatch.ownClasses(), true);
+            swapAtExit(made, dir);
+            RBSHook.log("patch folder made again: it takes the old one's place as the game closes - the new parts of the patch work from the next start");
+            Marker.restart = true;
             Marker.write(true, "classpath", "patch folder made again for the new version - restart the game to use all of it");
         } catch (Throwable t) {
             RBSHook.warn("patch folder update failed (the patch works as installed; install.bat makes it again): " + t);
         }
+    }
+
+    /** a finished new folder for this code and this game, left by a run that did not get to put it in place */
+    private static boolean ready(Path made, String specs, Path gameJar) {
+        try {
+            Path f = made.resolve("rbs/specs.sha256"), v = made.resolve(MakePatch.COMPLETE);
+            return Files.exists(v) && Files.exists(f)
+                    && RBSAgent.VERSION.equals(new String(Files.readAllBytes(v), StandardCharsets.UTF_8).trim())
+                    && specs.equals(new String(Files.readAllBytes(f), StandardCharsets.UTF_8).trim())
+                    && MakePatch.madeFrom(gameJar, made);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static void swapAtExit(Path made, Path dir) {
+        // (everything the swap needs is loaded now: our own code may be the folder's copy, gone for a moment during it)
+        try {
+            Class.forName("rbs.MakePatch", true, PatchUpdate.class.getClassLoader());
+            MakePatch.deleteTree(dir.resolveSibling(dir.getFileName() + ".old"));
+        } catch (Throwable ignored) {}
+        Thread t = new Thread(() -> {
+            try {
+                MakePatch.swapIn(made, dir);
+                System.out.println("[RBS hook] patch folder: the new one is in place for the next start");
+            } catch (Throwable e) {
+                System.out.println("[RBS hook] WARNING: patch folder: the new one could not be put in place (" + e
+                        + ") - tried again the next time the game closes; install.bat does it too");
+            }
+        }, "rbs-patch-swap");
+        Runtime.getRuntime().addShutdownHook(t);
     }
 
     static boolean onClasspath(String cp, Path dir) {

@@ -39,6 +39,8 @@ import java.util.zip.ZipOutputStream;
  *                 from install time that is used when the Workshop item is not there (unsubscribed, not downloaded)
  *            A folder, not a jar: a newer rbs_core.jar that patches more of the game rebuilds it itself (PatchUpdate;
  *            Windows locks a jar the game has open, not a folder's files) - in use from the next start.
+ *            Always made whole beside the old one (patch.new) and then put in its place: nothing of an older game
+ *            version stays behind in it (a class of the last version left there would be the one the game loads).
  * uninstall: removes the jar from the launcher config again (the game is back to normal).
  * status   : shows what is installed and whether the patch still matches the game version.
  * Nothing inside the game folder is modified except that one launcher config line.
@@ -63,7 +65,12 @@ public final class MakePatch {
         System.out.println("game     : " + game);
         switch (cmd) {
             case "install":
-                install(game, installDir, jar, launcher);
+                try {
+                    install(game, installDir, jar, launcher);
+                } catch (IOException | IllegalStateException e) {
+                    System.out.println("ERROR: " + e.getMessage());
+                    System.exit(3);
+                }
                 break;
             case "uninstall":
                 uninstall(launcher);
@@ -81,7 +88,13 @@ public final class MakePatch {
     static void install(Path game, Path installDir, Path jar, Path launcher) throws Exception {
         Path gameJar = game.resolve("projectzomboid.jar");
         Path dir = installDir.resolve(PATCH_DIR);
-        buildPatchDir(gameJar, dir, ownClasses(), true);
+        Path made = buildPatchDir(gameJar, dir, ownClasses(), true);
+        try {
+            swapIn(made, dir);
+        } catch (IOException e) {
+            throw new IOException("the patch folder " + dir + " could not be replaced - close the game and run install.bat again (" + e + ")", e);
+        }
+        System.out.println("in place : " + dir);
         Path core = findCoreJar(game);
         System.out.println("our code : " + (core != null ? core + " (the Workshop item: updated by Steam)"
                 : "not found in the Workshop item - the copy in the patch folder is used (subscribe to Real Body Shape, then run install again)"));
@@ -90,7 +103,7 @@ public final class MakePatch {
         entries.add(jarRef(dir));
         editLauncher(launcher, entries, true);
         System.out.println("DONE. Start the game, enable the mods 'Real Body Shape' and 'Real Body Shape - Zombie Bodies' (+ 'Zombie Dismemberment' if you like), then check console.txt for '[RBS hook] ready (classpath)'.");
-        System.out.println("     New versions of Real Body Shape come with the Workshop item: no new download here. After a game update run install.bat again.");
+        System.out.println("     New versions of Real Body Shape come with the Workshop item. When the GAME updates to a new version, the patch has to be installed again: get the newest download and run install.bat.");
     }
 
     static final String PATCH_DIR = "patch";
@@ -103,18 +116,23 @@ public final class MakePatch {
     }
 
     /**
-     * (re)writes the patch folder: the patched game classes, the other classes of their packages, our own classes
-     * (the fallback copy), and what they were made from (source.sha256: the game classes; specs.sha256: the patch's
-     * list of methods). Each file written beside itself and moved over the old one: a folder's files are not held open
-     * by the JVM, so this works while the game runs (PatchUpdate). verify: check the new bytecode with the JVM first
+     * makes the patch folder's next version whole beside it (patch.new, returned): the patched game classes, the other
+     * classes of their packages, our own classes (the fallback copy), and what they were made from (source.sha256: the
+     * game classes; specs.sha256: the patch's list of methods). {@link #swapIn} puts it in the folder's place - never
+     * while the game runs: a package that was the game's (its signed jar) and gets classes from this unsigned folder
+     * half way is refused by the JVM (SecurityException, the game closes). verify: check the new bytecode first
      */
-    static void buildPatchDir(Path gameJar, Path dir, Map<String, byte[]> own, boolean verify) throws Exception {
+    static Path buildPatchDir(Path gameJar, Path dir, Map<String, byte[]> own, boolean verify) throws Exception {
         Map<String, byte[]> patched = new HashMap<>();
         Map<String, byte[]> mates;
         List<String> hashes = new ArrayList<>();
         try (JarFile jf = new JarFile(gameJar.toFile())) {
             for (String cls : RBSAgent.targets()) {
                 JarEntry e = jf.getJarEntry(cls + ".class");
+                if (e == null && RBSAgent.mayBeMissing(cls)) {
+                    System.out.println("skipped  : " + cls + " (not in this version of the game)");
+                    continue;
+                }
                 if (e == null) throw new IOException("class " + cls + " not found in projectzomboid.jar (unsupported game version)");
                 byte[] orig = jf.getInputStream(e).readAllBytes();
                 patched.put(cls + ".class", RBSAgent.patchClass(cls, orig));
@@ -132,15 +150,75 @@ public final class MakePatch {
         files.put("rbs/source.sha256", (String.join("\n", hashes) + "\n").getBytes(StandardCharsets.UTF_8));
         files.put("rbs/source.txt", (gameJar + "\nsize=" + Files.size(gameJar) + "\nmtime=" + Files.getLastModifiedTime(gameJar).toMillis() + "\n").getBytes(StandardCharsets.UTF_8));
         files.put("rbs/specs.sha256", (specsHash() + "\n").getBytes(StandardCharsets.UTF_8));
-        Files.createDirectories(dir);
+        Path made = stagedDir(dir);
+        deleteTree(made);
         for (Map.Entry<String, byte[]> e : files.entrySet()) {
-            Path f = dir.resolve(e.getKey());
+            Path f = made.resolve(e.getKey());
             Files.createDirectories(f.getParent());
-            Path tmp = f.resolveSibling(f.getFileName() + ".tmp");
-            Files.write(tmp, e.getValue());
-            Files.move(tmp, f, StandardCopyOption.REPLACE_EXISTING);
+            Files.write(f, e.getValue());
         }
-        System.out.println("written  : " + dir + " (" + files.size() + " files)");
+        Files.write(made.resolve(COMPLETE), (RBSAgent.VERSION + "\n").getBytes(StandardCharsets.UTF_8));      // last: it is whole
+        System.out.println("written  : " + made + " (" + files.size() + " files)");
+        return made;
+    }
+
+    /** in a finished patch folder only: written last */
+    static final String COMPLETE = "rbs/complete.txt";
+
+    /** where the patch folder's next version is made */
+    static Path stagedDir(Path dir) {
+        return dir.resolveSibling(dir.getFileName() + ".new");
+    }
+
+    /** the finished folder in the patch folder's place; the old one comes back when that fails */
+    static void swapIn(Path made, Path dir) throws IOException {
+        if (!Files.exists(made.resolve(COMPLETE))) throw new IOException(made + " is not complete");
+        Path old = dir.resolveSibling(dir.getFileName() + ".old");
+        deleteTree(old);
+        boolean had = Files.exists(dir);
+        if (had) Files.move(dir, old);
+        try {
+            Files.move(made, dir);
+        } catch (IOException e) {
+            if (had) Files.move(old, dir);
+            throw e;
+        }
+        try {
+            deleteTree(old);
+        } catch (IOException ignored) {}                       // not on the classpath: only takes room until the next time
+    }
+
+    static void deleteTree(Path root) throws IOException {
+        if (!Files.exists(root)) return;
+        List<Path> all = new ArrayList<>();
+        try (java.util.stream.Stream<Path> s = Files.walk(root)) {
+            for (Path p : (Iterable<Path>) s::iterator) all.add(p);
+        }
+        for (int i = all.size() - 1; i >= 0; i--) Files.delete(all.get(i));
+    }
+
+    /** true when the folder was made from the classes the game has now (source.sha256): false after a game update */
+    static boolean madeFrom(Path gameJar, Path dir) throws Exception {
+        Path f = dir.resolve("rbs/source.sha256");
+        if (!Files.exists(f)) return false;
+        Set<String> have = new HashSet<>();
+        for (String line : new String(Files.readAllBytes(f), StandardCharsets.UTF_8).split("\n")) if (line.indexOf('=') > 0) have.add(line.trim());
+        Set<String> dirs = new HashSet<>();
+        int n = 0;
+        try (JarFile jf = new JarFile(gameJar.toFile())) {
+            // (only the packages the folder holds: an older game has no mod storage, and zombie.Lua is not in it then)
+            for (String t : RBSAgent.targets()) if (jf.getJarEntry(t + ".class") != null) dirs.add(t.substring(0, t.lastIndexOf('/')));
+            Enumeration<JarEntry> en = jf.entries();
+            while (en.hasMoreElements()) {
+                JarEntry e = en.nextElement();
+                String name = e.getName();
+                int i = name.lastIndexOf('/');
+                if (i <= 0 || !name.endsWith(".class") || !dirs.contains(name.substring(0, i))) continue;
+                n++;
+                if (!have.contains(name + "=" + RBSHook.sha256(jf.getInputStream(e).readAllBytes()))) return false;
+            }
+        }
+        return n == have.size();
     }
 
     /** what the patch changes in the game (RBSAgent.SPECS), hashed: a newer rbs_core.jar with other methods rebuilds */
@@ -210,8 +288,9 @@ public final class MakePatch {
                 if (found == 0) throw new IllegalStateException("renamed method missing in " + cn);
                 System.out.println("verified : " + cn);
             } catch (VerifyError | ClassFormatError e) {
-                System.out.println("ERROR: the JVM rejected the patched class " + cn + ": " + e);
-                System.exit(3);
+                // (no System.exit: PatchUpdate runs this inside the game)
+                jf.close();
+                throw new IllegalStateException("the JVM rejected the patched class " + cn + ": " + e);
             } catch (NoClassDefFoundError e) {
                 System.out.println("verify   : skipped for " + cn + " (projectzomboid.jar not on the classpath: " + e.getMessage() + ")");
             } catch (ClassNotFoundException e) {
@@ -363,7 +442,9 @@ public final class MakePatch {
                             stale.add(line.substring(0, eq));
                     }
                 }
-                System.out.println("version  : " + n + " classes " + (stale.isEmpty() ? "match the current game" : "STALE " + stale + " (game updated - run install again)"));
+                // (made from an older game: the parts it did not have are missing without any of its classes being different)
+                if (stale.isEmpty() && Files.isDirectory(jar) && !madeFrom(game.resolve("projectzomboid.jar"), jar)) stale.add("classes the game has now");
+                System.out.println("version  : " + n + " classes " + (stale.isEmpty() ? "match the current game" : "STALE " + stale + " (the game updated - get the newest download and run install.bat)"));
             }
         }
         Path marker = Marker.path();

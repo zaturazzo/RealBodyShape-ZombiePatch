@@ -1,7 +1,7 @@
 @echo off
 rem Real Body Shape - Zombie bodies patch (Project Zomboid Build 42, Windows)
 rem usage: rbs.bat install|uninstall|status ["<game folder>"]
-rem Uses the game's own jre64 - no Java installation needed. Builds rbs_patch.jar from YOUR projectzomboid.jar
+rem Uses the game's own jre64 - no Java installation needed. Builds the patch folder from YOUR projectzomboid.jar
 rem and lists it first in ProjectZomboid64.json "classpath" (backup: ProjectZomboid64.json.rbs_backup).
 setlocal EnableDelayedExpansion
 set "HERE=%~dp0"

@@ -22,6 +22,10 @@ public final class PatchTest {
         final Map<String, byte[]> patched = new HashMap<>();
         JarFile jf = new JarFile(jar.toFile());
         for (String cls : RBSAgent.targets()) {
+            if (jf.getEntry(cls + ".class") == null && RBSAgent.mayBeMissing(cls)) {
+                System.out.println(cls + ": not in this version of the game");
+                continue;
+            }
             byte[] orig = jf.getInputStream(jf.getEntry(cls + ".class")).readAllBytes();
             byte[] out = RBSAgent.patchClass(cls, orig);
             String simple = cls.substring(cls.lastIndexOf('/') + 1);
@@ -34,6 +38,7 @@ public final class PatchTest {
         int bad = 0;
         for (String[] spec : RBSAgent.SPECS) {
             String cn = spec[0].replace('/', '.');
+            if (!patched.containsKey(cn)) continue;
             try {
                 Class<?> c = Class.forName(cn, false, child);
                 boolean orig = false, renamed = false;      // by name: the game may have other overloads of the method
