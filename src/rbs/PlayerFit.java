@@ -41,7 +41,7 @@ final class PlayerFit {
     private static Object modelManager;
 
     // what the files say
-    private static volatile boolean on, femaleOn = true;
+    private static volatile boolean on, femaleOn = true, maleOn = true;
     /** RealBodyShape_HD draws the body (hd=1): add what its rounder skin needs on top (PlayerFitTableHD) */
     private static volatile boolean hdOn;
     /**
@@ -405,7 +405,7 @@ final class PlayerFit {
             female = (Boolean) chrFemale.invoke(chr);
             inst = chrGetModel.invoke(chr);
         }
-        if (female && !femaleOn) return;
+        if (female ? !femaleOn : !maleOn) return;
         if (inst == null) return;
         Object body = fInstModel.get(inst);
         if (body == null || body != (female ? fFemaleBody : fMaleBody).get(modelManager)) return;   // another mod's body
@@ -630,7 +630,8 @@ final class PlayerFit {
         }
         // a small piece worn tight (a belt, a holster...) gets less of the tables' room
         String path = MeshInfo.path(player, data);
-        float f = tight(path) ? TIGHT : 1f;
+        boolean hung = hung(path);                               // a helmet hung on the belt: moved whole, below
+        float f = tight(path) && !hung ? TIGHT : 1f;
         // a body worn as clothes (a fur body): the body's own growth, a little under it (suitMap)
         boolean suit = useTable && bodySuit(path);
         if (useTable && !on && !suit) useTable = false;          // only the Anthro add-on: other pieces keep their size
@@ -710,6 +711,11 @@ final class PlayerFit {
                 if (mid != null ? Allowance.addAt(a, sex, b, rb, mid) : Allowance.add(a, sex, b, rb)) any = true;
             }
             if (any && changes(a)) byName.put(FitTable.BONES[b], a);
+        }
+        if (hung && !byName.isEmpty()) {
+            float[] bx = MeshInfo.box(player, data), sp = bx == null ? null : MeshSpace.spaceKnown(player, data);
+            if (bx != null && sp == null) return null;           // its space not told yet: asked again next time
+            if (bx != null) moveWhole(byName, hungPoint(bx, sp));
         }
         // another mod's piece on Tomb's body (its points known): how far it reaches off the skin now, for the gear over it
         if (keep != null && !isGear && path != null && prof != null) storeReach(path, sex, data, byName, table, plain, p);
@@ -959,6 +965,49 @@ final class PlayerFit {
         if (s >= 0) n = n.substring(s + 1);
         for (String w : RIGID_WORDS) if (n.contains(w)) return true;
         return false;
+    }
+
+    /**
+     * One hard thing hung beside the body: a helmet on the belt (user, 2026-12-20, Brita's armour: "หมวกห้อยเข็มขัดไม่ให้
+     * ยืด"). It hangs on one bone, so that bone's map drew it out to an egg (x1.7 front to back at 130 kg). It keeps its
+     * size and goes where the body pushes the side of it towards the body.
+     */
+    static boolean hung(String path) {
+        if (path == null) return false;
+        String n = path.toLowerCase(Locale.ROOT).replace('\\', '/');
+        n = n.substring(n.lastIndexOf('/') + 1);
+        return n.contains("helmet") && n.contains("belt") && !n.contains("belted");
+    }
+
+    /** the middle of the piece, a quarter of its size towards the body's axis (the game's space); box in the mesh's own
+     *  space, sp: that space to the game's (MeshSpace.spaceKnown, empty: it is the game's) */
+    static float[] hungPoint(float[] box, float[] sp) {
+        float[] lo = { Float.MAX_VALUE, Float.MAX_VALUE, Float.MAX_VALUE }, hi = { -Float.MAX_VALUE, -Float.MAX_VALUE, -Float.MAX_VALUE };
+        for (int k = 0; k < 8; k++) {
+            float x = box[(k & 1) == 0 ? 0 : 3], y = box[(k & 2) == 0 ? 1 : 4], z = box[(k & 4) == 0 ? 2 : 5];
+            for (int a = 0; a < 3; a++) {
+                float v = sp.length < 12 ? (a == 0 ? x : a == 1 ? y : z) : sp[a * 4] * x + sp[a * 4 + 1] * y + sp[a * 4 + 2] * z + sp[a * 4 + 3];
+                lo[a] = Math.min(lo[a], v);
+                hi[a] = Math.max(hi[a], v);
+            }
+        }
+        float[] axis = { 0f, 0f, 0.02f }, c = new float[3];
+        for (int a = 0; a < 3; a++) {
+            float mid = (lo[a] + hi[a]) / 2, q = a == 1 ? 0f : (hi[a] - lo[a]) / 4;
+            c[a] = Math.max(mid - q, Math.min(mid + q, axis[a]));
+        }
+        return c;
+    }
+
+    /** every bone's map becomes the pelvis map's move of the point c: no turn, no stretch */
+    static void moveWhole(Map<String, float[]> byName, float[] c) {
+        float[] a = byName.get("Bip01_Pelvis");
+        byName.clear();
+        if (a == null) return;
+        float[] m = IDENTITY.clone();
+        for (int r = 0; r < 3; r++) m[r * 4 + 3] = a[r * 4] * c[0] + a[r * 4 + 1] * c[1] + a[r * 4 + 2] * c[2] + a[r * 4 + 3] - c[r];
+        if (!MeshSpace.finite(m)) return;
+        for (String b : FitTable.BONES) byName.put(b, m);
     }
 
     static boolean tight(String path) {
@@ -1247,6 +1296,7 @@ final class PlayerFit {
                 KeepRoom.Profile[][] tpf = new KeepRoom.Profile[2][];
                 float[] tg = null, tk = null;
                 int kRows = 0, kBad = 0;
+                boolean ml = true;
                 float[] al = new float[Allowance.REGIONS.length], ao = new float[Allowance.REGIONS.length];
                 Set<String> ov = new HashSet<>(), bo = new HashSet<>(), fi = new HashSet<>();
                 Map<String, float[]> an = new HashMap<>(), pc = new HashMap<>();
@@ -1262,6 +1312,7 @@ final class PlayerFit {
                         String key = line.substring(0, eq).trim(), v = line.substring(eq + 1).trim();
                         if (key.equals("rough")) r = v.equals("1") || v.equalsIgnoreCase("true");
                         else if (key.equals("female")) f = !(v.equals("0") || v.equalsIgnoreCase("false"));
+                        else if (key.equals("male")) ml = !(v.equals("0") || v.equalsIgnoreCase("false"));
                         else if (key.equals("hd")) h = v.equals("1") || v.equalsIgnoreCase("true");
                         else if (key.equals("known") && !v.isEmpty()) k.add(MeshInfo.norm(v));
                         else if (key.equals("skip") && !v.isEmpty()) sk.add(MeshInfo.norm(v));
@@ -1338,6 +1389,7 @@ final class PlayerFit {
                 known = k;
                 skip = sk;
                 femaleOn = f;
+                maleOn = ml;
                 hdOn = h;
                 tomb = tt;
                 tombGain = tg;
@@ -1349,7 +1401,8 @@ final class PlayerFit {
                 on = r;
                 pieces.clear();
                 if (on) RBSHook.log("rough fit: on - " + k.size() + " model(s) have the mod's own data, other 3D clothes on the player are fitted roughly"
-                        + (f ? "" : " (men only: women keep another mod's body)") + (sk.isEmpty() ? "" : ", skip list: " + sk)
+                        + (f && ml ? "" : f ? " (women only: men keep another mod's body)" : ml ? " (men only: women keep another mod's body)"
+                            : " (nobody now: another mod's body for both)") + (sk.isEmpty() ? "" : ", skip list: " + sk)
                         + (h ? ", HD body: a little more room for its rounder skin" : "")
                         + (tRows > 0 ? ", Tomb's body: its own table (" + (tt[0] != null ? "women" : "") + (tt[0] != null && tt[1] != null ? " and " : "")
                             + (tt[1] != null ? "men" : "") + ", " + tRows + " rows" + (tg != null ? ", fill by the amount" : "") + ")" : "")

@@ -7,7 +7,6 @@ import java.nio.FloatBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -469,14 +468,18 @@ final class Height {
     static final String HEIGHT_SET_KEY = "RBS_HeightSet", HEIGHT_KEY = "RBS_Height";
     static final int NPC_KEEP = 500;                   // the oldest lines go past this many
     private static java.util.LinkedHashMap<Integer, Double> npcHeights;
-    static Path npcFile = Paths.get(System.getProperty("user.home"), "Zomboid", "Lua", NPC_FILE);
+    /** null until first needed: then in the game's user folder (ModFiles.zomboid) */
+    static Path npcFile;
 
     static synchronized double rememberedHeight(int key, double first) {
+        if (npcFile == null) npcFile = ModFiles.zomboid().resolve("Lua").resolve(NPC_FILE);
         if (npcHeights == null) {
             npcHeights = new java.util.LinkedHashMap<>();
             try {
-                if (Files.isRegularFile(npcFile)) {
-                    for (String line : Files.readAllLines(npcFile, StandardCharsets.UTF_8)) {
+                // (a player with a user folder of their own: until 2026-12-20 the heights were kept in the usual one)
+                Path from = Files.isRegularFile(npcFile) ? npcFile : ModFiles.homeZomboid().resolve("Lua").resolve(NPC_FILE);
+                if (Files.isRegularFile(from)) {
+                    for (String line : Files.readAllLines(from, StandardCharsets.UTF_8)) {
                         int eq = line.indexOf('=');
                         if (eq <= 0 || line.startsWith("#")) continue;
                         try {
@@ -593,6 +596,10 @@ final class Height {
         float x = h[0] - (l[0] + r[0]) / 2, y = h[1] - (l[1] + r[1]) / 2, z = h[2] - (l[2] + r[2]) / 2;
         float len = (float) Math.sqrt(x * x + y * y + z * z);
         if (len < 1e-6f) return null;
+        // the poses stand along +y (every skeleton of the game's own: 0.00, 1.00, -0.03). Another mod's body file can lie in
+        // a space of its own (Showcase's woman on her back, 2026-12-20): its bind pose says nothing about the poses, and
+        // the feet would be kept on the ground along the wrong axis
+        if (!(y / len > 0.9f)) return new float[]{ 0f, 1f, 0f };
         return new float[]{ x / len, y / len, z / len };
     }
 

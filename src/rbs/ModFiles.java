@@ -122,14 +122,51 @@ public final class ModFiles {
 
     private static volatile String[] storageDirs = new String[0];
     private static volatile long dirsNext;
+    private static volatile Path dirsRoot;
+    private static volatile Field cacheDir;
+
+    /** ~/Zomboid: the game's user folder unless it was started with another */
+    static Path homeZomboid() {
+        return Paths.get(System.getProperty("user.home"), "Zomboid");
+    }
+
+    /**
+     * The user folder the game runs with: ~/Zomboid, or the one it was started with (-cachedir=..., a folder of its own
+     * for each version of the game). Ismaello, 2026-12-17: the marker went to ~/Zomboid/Lua while the game's Lua looked in
+     * his own folder, so "the patch is not running" every time, and our settings files were not found here. Asked of
+     * the game each time, not kept: it gets its folder only after it has started. The field first - getCacheDir() would
+     * fix the usual folder when called before the game has read its options. Only for use once the game runs: it loads
+     * the game's class (see {@link Marker#early}).
+     */
+    static Path zomboid() {
+        try {
+            Class<?> c = Class.forName("zombie.ZomboidFileSystem", false, ModFiles.class.getClassLoader());
+            Object zfs = c.getField("instance").get(null);
+            Object dir;
+            try {
+                Field f = cacheDir;
+                if (f == null) {
+                    f = c.getDeclaredField("cacheDir");
+                    f.setAccessible(true);
+                    cacheDir = f;
+                }
+                dir = f.get(zfs);
+            } catch (NoSuchFieldException e) {                 // another version of the game
+                dir = c.getMethod("getCacheDir").invoke(zfs);
+            }
+            String s = dir instanceof File ? ((File) dir).getPath() : dir instanceof String ? (String) dir : "";
+            if (!s.isEmpty()) return Paths.get(s);
+        } catch (Throwable ignored) {}                         // outside the game (the installer), or not set yet
+        return homeZomboid();
+    }
 
     /**
      * One of our settings files (RealBodyShape_*.txt), wherever the Lua wrote it last: ~/Zomboid/Lua (the game before
      * 42.23) or ~/Zomboid/mod_storage/&lt;one of our mods&gt;/ (42.23+), the newest one that is there; the old place when
-     * there is none (the callers' "no file yet" stays as it was).
+     * there is none (the callers' "no file yet" stays as it was). ~/Zomboid = the game's user folder ({@link #zomboid}).
      */
     static Path luaFile(String name) {
-        Path zomboid = Paths.get(System.getProperty("user.home"), "Zomboid");
+        Path zomboid = zomboid();
         Path legacy = zomboid.resolve("Lua").resolve(name);
         Path best = null;
         long bestAt = Long.MIN_VALUE;
@@ -154,8 +191,9 @@ public final class ModFiles {
     /** our mods' folders in mod_storage (looked at every 5 s at most) */
     private static String[] dirs(Path root) {
         long now = System.nanoTime();
-        if (now < dirsNext) return storageDirs;
+        if (now < dirsNext && root.equals(dirsRoot)) return storageDirs;
         dirsNext = now + 5_000_000_000L;
+        dirsRoot = root;
         String[] r = new String[0];
         File[] all = root.toFile().listFiles();
         if (all != null) {

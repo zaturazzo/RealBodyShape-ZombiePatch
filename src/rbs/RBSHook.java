@@ -48,7 +48,13 @@ public final class RBSHook {
 
     private static volatile boolean enabled = true;
     /** female zombies get variants too; 0 while Hotsco's New Body replaces the female body (it keeps its own) */
-    private static volatile boolean females = true;
+    private static volatile boolean females = true, males = true;
+    /**
+     * females / males = 0 and this on (config stretch_female= / stretch_male=, 2026-12-20, user: zombies thin and fat with
+     * Showcase / VSGirlBody on too): the zombies of that sex keep the body and the skin the other mod gives them, and the
+     * body and its clothes are moved by their variant's maps per bone (Fit) - no variant model, nothing soft
+     */
+    private static volatile boolean stretchFemales, stretchMales;
     private static volatile int[] weights = { 15, 55, 22, 8 };
     // patch 6.8: chances by sex and by line of work (the outfit), from the add-on's sandbox options via the config
     private static volatile int[] wFemale, wMale;
@@ -64,6 +70,13 @@ public final class RBSHook {
         @Override
         protected boolean removeEldestEntry(Map.Entry<Integer, Integer> e) { return size() > 8192; }
     });
+    /** looks hash -> {chosen variant, step toward the next one} of those drawn between two bodies (blendStep), alive or
+     *  as a corpse: their corpse is drawn from a copy of the looks. Empty unless some character has such a body */
+    @SuppressWarnings("serial")
+    private static final Map<Integer, int[]> blendByLooks = Collections.synchronizedMap(new java.util.LinkedHashMap<Integer, int[]>(16, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<Integer, int[]> e) { return size() > 512; }
+    });
     private static Class<?> chrClass;
     private static int copyLogs;
     private static java.lang.reflect.Field fVisualOwner;
@@ -78,6 +91,9 @@ public final class RBSHook {
      * models...): they keep it, and the clothes fit / belly of a variant body are not applied to them
      */
     private static final Map<Object, Boolean> keptBody = Collections.synchronizedMap(new WeakHashMap<>());
+    /** those of them whose body another mod replaced for the whole sex and Fit moves (stretchFemales / stretchMales) -> that body */
+    private static final Map<Object, Object> stretchedBody = Collections.synchronizedMap(new WeakHashMap<>());
+    private static int stretchLogged;
 
     private RBSHook() {}
 
@@ -564,6 +580,7 @@ public final class RBSHook {
     public static void afterTextureCreatorInit(Object creator) {
         SkinLayers.afterInit(creator);
         BodyMasks.afterInit(creator);
+        MaskLayout.afterInit(creator);                       // a body mod's own skin layout: each layer its masks
         FaceLayer.afterInit(creator);
     }
 
@@ -589,6 +606,7 @@ public final class RBSHook {
 
     /** the same call, with the processed scene: another mod's clothes keep some of their points (KeepRoom; never throws) */
     public static void meshScene(Object mesh, Object scene) {
+        Carry.load(mesh, scene);                   // first: what KeepRoom keeps are the points as they are drawn
         KeepRoom.capture(mesh, scene);
     }
 
@@ -830,11 +848,12 @@ public final class RBSHook {
         Object visual = chrVisual.invoke(chr);
         if (visual == null) return null;
         boolean female = (Boolean) vIsFemale.invoke(visual);
-        if (female && !females) {
-            kept(chr, orig);
+        if (female ? !females : !males) {
+            if (leftBody(chr, orig, female)) tagVariant(chr, variantOfVisual(visual));
             return null;
         }
         keptBody.remove(chr);
+        stretchedBody.remove(chr);
         int v = variantOfVisual(visual);
         Object m = zombieVariantModel(chr, female, v);
         if (m != null) tagVariant(chr, v);
@@ -952,7 +971,7 @@ public final class RBSHook {
         loadConfig();
         if (!others) return null;
         boolean female = Others.isFemale(chr);
-        if (!isSharedBody(orig) || (female && !females)) {
+        if (!isSharedBody(orig) || (female ? !females : !males)) {
             Others.keep(chr, false);
             return null;
         }
@@ -1009,7 +1028,36 @@ public final class RBSHook {
         return m != null && (m == fFemaleModel.get(modelManager) || m == fMaleModel.get(modelManager));
     }
 
+    /** a zombie (or corpse) of a sex left to another mod's body: true when Fit makes it thin or fat all the same (it
+     *  takes Zombie Bodies' own Normal body as the measure of the game's space: without that mod, as it is) */
+    private static boolean leftBody(Object key, Object model, boolean female) throws Exception {
+        if (!(female ? stretchFemales : stretchMales) || variantModelOf(female, NORMAL) == null) {
+            kept(key, model);
+            return false;
+        }
+        keptBody.put(key, Boolean.TRUE);
+        if (stretchedBody.put(key, model) == null && stretchLogged < 2) {
+            stretchLogged++;
+            log("zombie body: " + (female ? "women" : "men") + " keep the body another mod gives them (" + model + ") - thin and fat by moving it and its clothes per bone");
+        }
+        return true;
+    }
+
+    /** index of NAMES: the body nothing is moved for on another mod's body */
+    static final int NORMAL = 1;
+
+    /** the other mod's body this zombie (character, or a corpse's visual) draws and Fit moves, or null */
+    static Object stretchedModel(Object key) {
+        return key == null || !(stretchFemales || stretchMales) ? null : stretchedBody.get(key);
+    }
+
+    /** the women's or the men's body is another mod's now (config female=0 / male=0) */
+    static boolean bodiesLeft() {
+        return !females || !males;
+    }
+
     private static void kept(Object key, Object model) {
+        stretchedBody.remove(key);
         if (keptBody.put(key, Boolean.TRUE) == null && keptLogged < 8) {
             keptLogged++;
             log("zombie body: another mod chose " + model + " for a zombie - it keeps that body (no variant, no clothes fit, no belly)");
@@ -1051,11 +1099,13 @@ public final class RBSHook {
             return null;
         }
         boolean female = (Boolean) vIsFemale.invoke(visual);
-        if (female && !females) {
-            kept(visual, orig);
+        if (female ? !females : !males) {
+            // a corpse on another mod's body: the body stored with it is noted for its copy (a loaded save knows no other)
+            if (leftBody(visual, orig, female)) variantOfVisual(visual);
             return null;
         }
         keptBody.remove(visual);
+        stretchedBody.remove(visual);
         int v = variantOfVisual(visual);
         // another mod's NPC's corpse (it keeps the rbsNpc mark): the HD body it wore alive; a zombie's: its HD body too
         return corpseWorn(visual, female, v);
@@ -1154,7 +1204,7 @@ public final class RBSHook {
         int v = corpse ? storedVariant(owner, "RBS_BodyVariant") : chosen;
         if (chosen >= 0 && chosenLogs < 6 && (c == null || c[3] != chosen)) {
             chosenLogs++;
-            log("zombie body: another mod chose the body of one of its characters (" + CHOSEN_KEY + ") - " + NAMES[chosen]);
+            log("zombie body: chosen for this one (another mod's character, or a dead player's weight: " + CHOSEN_KEY + ") - " + NAMES[chosen]);
         }
         if (v < 0) {
             // the line of work from the visual itself (a copy carries it; its owner - an AnimatedModel - has none),
@@ -1181,7 +1231,10 @@ public final class RBSHook {
             }
         }
         // by the usual hash also for an NPC: a corpse drawn from a copy of its looks is looked up by that one
-        if (corpse || chrClass != null && chrClass.isInstance(owner)) bodyByLooks.put(h, v);
+        if (corpse || chrClass != null && chrClass.isInstance(owner)) {
+            bodyByLooks.put(h, v);
+            noteBlend(h, v, stepOf(owner, v));
+        }
         variantCache.put(visual, new int[]{ v, ver, roll, chosen });
         if (npc && npcLogs < 6 && chosen < 0 && (c == null || c[0] != v)) {
             npcLogs++;
@@ -1258,14 +1311,38 @@ public final class RBSHook {
 
     /** a live character drawn between two bodies: a chosen body below Obese and BLEND_KEY above 0 -> the step
      *  (1..BLEND_STEPS-1) toward the next body, else 0 (read anew, like the chosen body: Fit asks every two seconds) */
-    static int blendStep(Object visual) {
+    static int blendStep(Object visual) throws Exception {
         Object owner = ownerOf(visual);
         if (owner == null || chrClass == null || !chrClass.isInstance(owner)) return 0;
         int chosen = storedVariant(owner, CHOSEN_KEY);
-        if (chosen < 0 || chosen >= NAMES.length - 1) return 0;
+        if (chosen < 0) return 0;
+        int q = stepOf(owner, chosen);
+        noteBlend(visualHash(visual), chosen, q);                  // (for its corpse: corpseBlend)
+        return q;
+    }
+
+    /** the step its ModData asks for toward the body after v, its chosen one; 0 for a body that was not chosen */
+    private static int stepOf(Object owner, int v) {
+        if (v < 0 || v >= NAMES.length - 1 || storedVariant(owner, CHOSEN_KEY) != v) return 0;
         double t = modDataNumber(owner, BLEND_KEY);
         if (!(t > 0)) return 0;                                    // none, NaN
         return (int) Math.max(0, Math.min(BLEND_STEPS - 1, Math.round(t * BLEND_STEPS)));
+    }
+
+    private static void noteBlend(int h, int v, int q) {
+        if (q > 0) blendByLooks.put(h, new int[]{ v, q });
+        else if (!blendByLooks.isEmpty()) blendByLooks.remove(h);
+    }
+
+    /**
+     * The step toward the next body of a corpse, which is drawn from a copy of its looks: the one it was drawn with
+     * alive, or the one saved with it (variantOfVisual meets the corpse itself before its copy is drawn). Without it a
+     * dead player's zombie of 80 kg turned into the 68 kg body when it was killed (2026-12-20).
+     */
+    static int corpseBlend(Object visual, int v) throws Exception {
+        if (blendByLooks.isEmpty()) return 0;
+        int[] b = blendByLooks.get(visualHash(visual));
+        return b != null && b[0] == v && v < NAMES.length - 1 ? b[1] : 0;
     }
 
     /** the outfit's name of a visual (in memory: a corpse loaded from a save has none), or null */
@@ -1581,7 +1658,7 @@ public final class RBSHook {
             if (mt == cfgMtime) return;
             cfgMtime = mt;
             int[] w = weights.clone();
-            boolean en = enabled, fe = true, pl = true, hz = true;
+            boolean en = enabled, fe = true, ma = true, pl = true, hz = true, sf = false, sm = false;
             int[] wf = null, wm = null;
             Map<String, int[]> gw = new java.util.HashMap<>();
             Map<String, String> og = new java.util.HashMap<>();
@@ -1614,6 +1691,9 @@ public final class RBSHook {
                         case "fat": w[2] = Integer.parseInt(v); break;
                         case "obese": w[3] = Integer.parseInt(v); break;
                         case "female": fe = !(v.equals("0") || v.equalsIgnoreCase("false")); break;
+                        case "male": ma = !(v.equals("0") || v.equalsIgnoreCase("false")); break;
+                        case "stretch_female": sf = v.equals("1") || v.equalsIgnoreCase("true"); break;
+                        case "stretch_male": sm = v.equals("1") || v.equalsIgnoreCase("true"); break;
                         case "players": pl = !(v.equals("0") || v.equalsIgnoreCase("false")); break;
                         case "hdzombies": hz = !(v.equals("0") || v.equalsIgnoreCase("false")); break;
                         default: break;
@@ -1626,7 +1706,11 @@ public final class RBSHook {
             groupWeights = gw;
             outfitGroup = og;
             enabled = en;
+            if (fe != females || ma != males) Clean.forget();     // which copies stand in (Clean.resolve) goes by it
             females = fe;
+            males = ma;
+            stretchFemales = sf && !fe;
+            stretchMales = sm && !ma;
             others = pl;
             hdZombies = hz;
             cfgVersion++;
@@ -1640,7 +1724,8 @@ public final class RBSHook {
                         + (wm != null ? wm : w)[1] + "/" + (wm != null ? wm : w)[2] + "/" + (wm != null ? wm : w)[3]
                         : w[0] + "/" + w[1] + "/" + w[2] + "/" + w[3])
                     + (gw.isEmpty() ? "" : "; by line of work (" + og.size() + " outfits)" + groups)
-                    + (fe ? "" : ", female zombies keep the body the game loads")
+                    + (fe ? "" : ", female zombies keep the body the game loads" + (sf ? " (thin and fat by stretching it)" : ""))
+                    + (ma ? "" : ", male zombies keep the body the game loads" + (sm ? " (thin and fat by stretching it)" : ""))
                     + (pl ? "" : ", other players keep the shared body")
                     + (hz ? "" : ", zombies keep the low-poly bodies (hdzombies=0)"));
         } catch (Exception e) {

@@ -179,6 +179,20 @@ public final class Patches {
     }
 
     /**
+     * The game looking a file up by its path: another mod's copy of one of the game's pieces that our Lua built for the
+     * body (FileRedirect: only the .x paths the fit file lists, only while our built file is there) comes from Real Body
+     * Shape's folder; every other answer stays the game's. Runs for every file the game looks up: FileRedirect's first
+     * test is a few string checks.
+     */
+    @Patch(className = "zombie.ZomboidFileSystem", methodName = "getString", strictMatch = true)
+    public static class FileLookup {
+        @Patch.OnExit
+        public static void exit(@Patch.Argument(0) String name, @Patch.Return(readOnly = false) String ret) {
+            ret = FileRedirect.lookedUp(name, ret);
+        }
+    }
+
+    /**
      * Not the game's: Project Viewpoint (another ZombieBuddy mod) reading one of its shader files - its model.vert gets
      * our soft body (ViewpointShader). Without Viewpoint the class never loads and this does nothing.
      */

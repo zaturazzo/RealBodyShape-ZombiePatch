@@ -29,7 +29,7 @@ import java.security.ProtectionDomain;
  * The game files on disk are never modified.
  */
 public final class RBSAgent {
-    public static final String VERSION = "6.17";
+    public static final String VERSION = "6.18";
     static final String HOOK_CLASS = "rbs/RBSHook";
     static final String MODEL = "zombie/core/skinnedmodel/model/Model";
     static final String RENAMED_BODY = "getBodyModel$rbs";
@@ -104,7 +104,7 @@ public final class RBSAgent {
     public static void premain(String args, Instrumentation inst) {
         agentActive = true;
         log("v" + VERSION + " loaded");
-        Marker.write(false, "javaagent", "waiting");
+        Marker.early("javaagent", "waiting");
         inst.addTransformer(new ClassFileTransformer() {
             @Override
             public byte[] transform(ClassLoader loader, String name, Class<?> redefined, ProtectionDomain pd, byte[] bytes) {
@@ -115,7 +115,7 @@ public final class RBSAgent {
                     return out;
                 } catch (Throwable t) {
                     log("patch of " + name + " failed, game keeps the vanilla behaviour: " + t);
-                    Marker.write(false, "javaagent", String.valueOf(t));
+                    Marker.early("javaagent", String.valueOf(t));
                     return null;
                 }
             }

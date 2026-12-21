@@ -40,12 +40,22 @@ final class MeshSpace {
      *  be worked out yet (skin matrix layout unknown, no animation skeleton): try again later */
     @SuppressWarnings("unchecked")
     static float[][] convert(Object player, Object data, float[][] maps, String what, float[] box) throws Exception {
+        return convert(player, data, maps, what, box, null);
+    }
+
+    /**
+     * ref: the SkinningData of a body in the game's own space, when the character's own is not (2026-12-20): the
+     * animations run on the body's skeleton, so with another mod's body that is that file's space - Showcase's woman
+     * lies on her back in it, VSGirlBody's is 21 times smaller. null: the character's body, as always.
+     */
+    @SuppressWarnings("unchecked")
+    static float[][] convert(Object player, Object data, float[][] maps, String what, float[] box, Object ref) throws Exception {
         if (maps == null) return null;
         if (!ready) init();
         if (failed) return null;
         int lay = Fit.layout();
         if (lay == 0) return null;
-        Object anim = apSkinning.invoke(player);
+        Object anim = ref != null ? ref : apSkinning.invoke(player);
         if (anim == null) return null;
         if (anim == data) return maps;
         Map<String, Integer> meshNames = (Map<String, Integer>) fBoneIndices.get(data);
@@ -67,11 +77,15 @@ final class MeshSpace {
         }
         float maxScale = 0f;
         boolean any = false;
+        Boolean posed = null;
         for (int i = 0; i < maps.length; i++) {
             if (maps[i] == null) continue;
             String name = byIndex.get(i);
             float[] c = name == null ? null : spaceOf(name, meshNames, animNames, meshOff, animOff, lay);
-            if (c != null && global != null && !oneRig(c, global)) return reject(what, "its bone " + name + " is rigged unlike the game's skeleton");
+            if (c != null && global != null && !oneRig(c, global)) {
+                if (posed == null) posed = ref != null && otherPose(meshNames, animNames, meshOff, animOff, lay);
+                if (!posed) return reject(what, "its bone " + name + " is rigged unlike the game's skeleton");
+            }
             if (c == null) c = global;
             if (c == null) continue;                            // no way to tell this mesh's space: leave the bone alone
             float[] ci = inverse(c);
@@ -213,6 +227,41 @@ final class MeshSpace {
         if ((tr - 1f) / 2f < (float) Math.cos(Math.toRadians(30))) return false;
         float dx = c[3] - g[3], dy = c[7] - g[7], dz = c[11] - g[11];   // where they put the mesh's origin (game units)
         return dx * dx + dy * dy + dz * dz <= 0.15f * 0.15f;
+    }
+
+    /** bone, the next one down from it: the joints otherPose looks at (every bone the maps have) */
+    private static final String[] JOINTS = { "Pelvis", "Spine", "Spine", "Spine1", "Spine1", "Neck", "Neck", "Head", "Pelvis", "L_Thigh", "Pelvis", "R_Thigh",
+            "L_Thigh", "L_Calf", "R_Thigh", "R_Calf", "L_Calf", "L_Foot", "R_Calf", "R_Foot", "Spine1", "L_Clavicle", "Spine1", "R_Clavicle",
+            "L_Clavicle", "L_UpperArm", "R_Clavicle", "R_UpperArm", "L_UpperArm", "L_Forearm", "R_UpperArm", "R_Forearm", "L_Forearm", "L_Hand", "R_Forearm", "R_Hand",
+            "Pelvis", "DressFront", "Pelvis", "DressBack", "DressFront", "DressFront02", "DressBack", "DressBack02" };
+    /** ... and how far a joint may be from where the game's skeleton has it (model units, ~5.5 cm) */
+    static final float JOINT = 0.03f;
+
+    /**
+     * The game's skeleton, bound in another pose (2026-12-20): Showcase's clothes are bound with the arms down and one leg
+     * forward, so their bones are turned up to 81 degrees against the T pose (oneRig says no) - yet each bone's own C
+     * takes the piece to the T pose right. Told by the joints: what a bone's C makes of the joint below it has to be where
+     * the game's skeleton has that joint (259 + 491 + 294 meshes of Showcase, VSGirlBody and the game: 2.5 cm at most).
+     */
+    private static boolean otherPose(Map<String, Integer> meshNames, Map<String, Integer> animNames, List<Object> meshOff, List<Object> animOff, int lay) throws Exception {
+        int seen = 0;
+        for (int i = 0; i < JOINTS.length; i += 2) {
+            String below = "Bip01_" + JOINTS[i + 1];
+            float[] a = spaceOf("Bip01_" + JOINTS[i], meshNames, animNames, meshOff, animOff, lay), b = spaceOf(below, meshNames, animNames, meshOff, animOff, lay);
+            if (a == null || b == null) continue;
+            float[] j = inverse(affine(read(meshOff.get(meshNames.get(below))), lay));      // the joint in the mesh's space
+            if (j == null) return false;
+            float d = 0;
+            for (int r = 0; r < 3; r++) {
+                float dx = (a[r * 4] - b[r * 4]) * j[3] + (a[r * 4 + 1] - b[r * 4 + 1]) * j[7] + (a[r * 4 + 2] - b[r * 4 + 2]) * j[11] + a[r * 4 + 3] - b[r * 4 + 3];
+                d += dx * dx;
+            }
+            if (!(d <= JOINT * JOINT)) return false;           // (b takes its own joint to where the game has it)
+            float ratio = scaleOf(a) / Math.max(1e-6f, scaleOf(b));
+            if (!(ratio > 0.8f && ratio < 1.25f)) return false;
+            seen++;
+        }
+        return seen > 0;
     }
 
     static boolean sameRig(float[] a, float[] b) {

@@ -41,7 +41,13 @@ import java.util.WeakHashMap;
  * Standing still for a while (idle seconds: not moving, not turning, not aiming, no action, not sitting) with no
  * zombie to look at, the player looks up at the camera (user, 2026-11-07); any move hands the head back. The camera
  * of the isometric view looks from the south-east, 30 degrees down: a character facing away from it does not turn.
- * Config: ~/Zomboid/Lua/RealBodyShape_look.txt (enabled=1, range=<tiles>, zombies=1, idle=<seconds, 0 = off>).
+ * Other people (Reaver, 2026-12-21): other players in multiplayer and other mods' people that are IsoPlayers (Last
+ * Ones Standing...) turn their heads by the same rules - the nearest zombie in their sight, the aim line, the stance,
+ * the glance, straight during an action (their own queue, an emote, or the action anim another game sends), left to
+ * the game when busy - but only to a zombie one of OUR players sees (a head never shows where an unseen zombie is),
+ * with no camera look and no companion glances. Looked for every OTHER_SEARCH seconds, turned every pose.
+ * Config: ~/Zomboid/Lua/RealBodyShape_look.txt (enabled=1, range=<tiles>, zombies=1, idle=<seconds, 0 = off>,
+ * others=1; no others line = off).
  */
 final class HeadLook {
     static final String CONFIG = "RealBodyShape_look.txt";
@@ -72,7 +78,10 @@ final class HeadLook {
     /** standing still: moved less than this (tiles) and turned less than this (cos) since the clock started */
     static final float STILL_MOVE = 0.05f, STILL_TURN = (float) Math.cos(Math.toRadians(3));
 
-    private static volatile boolean enabled = true, zombiesOn = true, failed, ready;
+    /** other people look for a zombie this often (ns), each at its own moment (up to half as long again) */
+    static final long OTHER_SEARCH_NS = 100_000_000L;
+
+    private static volatile boolean enabled = true, zombiesOn = true, othersOn, failed, ready;
     private static volatile float range = 8f, idleSec = 0f;
     private static long cfgMtime = -1, cfgNextCheck;
 
@@ -85,6 +94,8 @@ final class HeadLook {
     private static Method zCrawling, zFakeDead, zSitWall, primaryItem, isRanged, zTarget, knockedDown, hitReaction;
     private static Method sitGround, sitFurniture, timedActions, performing;     // optional: null = not there
     private static Method chrActions, varBool, zUseless;                         // optional: null = not there
+    private static Method varString;                                             // optional: null = not there
+    private static Field fPlayers, fNumPlayers;     // IsoPlayer.players / numPlayers: our own players (null = others off)
     /** BaseAction class -> its getMetaType() (LuaTimedActionNew: the Lua action's Type), or NO_TYPE */
     private static final Map<Class<?>, Method> metaTypes = new java.util.concurrent.ConcurrentHashMap<>();
     private static Method noType;
@@ -95,7 +106,7 @@ final class HeadLook {
     private static final ThreadLocal<FloatBuffer> BUF = ThreadLocal.withInitial(() -> FloatBuffer.allocate(16));
     private static final ThreadLocal<float[]> M = ThreadLocal.withInitial(() -> new float[16]);
     private static int diag, warnings;
-    private static long turned, summaryAt, zTurned, zSummaryAt;
+    private static long turned, summaryAt, zTurned, zSummaryAt, oTurned, oSummaryAt;
 
     private HeadLook() {}
 
@@ -123,6 +134,10 @@ final class HeadLook {
         long npcUntil, npcNext;
         String mode = "";             // what the head did last (logged when it changes)
         long modeLogAt;
+        // another player / another mod's person: where the last search said to look, and when to search again
+        boolean other;
+        float wYaw, wPitch;
+        long nextSearch;
     }
 
     private static int modeLogs;
@@ -158,7 +173,7 @@ final class HeadLook {
         if (failed || player == null) return;
         try {
             loadConfig();
-            if (!enabled && !zombiesOn) return;
+            if (!enabled && !zombiesOn && !othersOn) return;
             if (!ready) init();
             if (failed) return;
             Object chr = apCharacter.invoke(player);
@@ -167,7 +182,12 @@ final class HeadLook {
                 if (zombiesOn) zombieUpdate(player, chr);
                 return;
             }
-            if (!enabled || !playerClass.isInstance(chr) || !(Boolean) isLocal.invoke(chr)) return;
+            if (!playerClass.isInstance(chr)) return;
+            if (!(Boolean) isLocal.invoke(chr)) {
+                if (othersOn && fPlayers != null && fNumPlayers != null) otherUpdate(player, chr);
+                return;
+            }
+            if (!enabled) return;
             State s = states.get(player);
             if (s == null) {
                 s = new State();
@@ -183,7 +203,7 @@ final class HeadLook {
             boolean sees = false;
             s.has = false;
             s.aim = aim;
-            if (free && act == null) sees = target(chr, want, s, aim ? (gun(chr) ? AIM_CONE : MELEE_CONE) : BEHIND);
+            if (free && act == null) sees = target(chr, want, s, aim ? (gun(chr) ? AIM_CONE : MELEE_CONE) : BEHIND, false);
             else s.why = act != null ? "doing " + act + ": the head straight" : "busy";
             s.idle = idleLook(chr, s, now, want, !free || act != null || aim || sees);
             if (s.idle) {                                       // the camera: the eyes look all the way
@@ -219,13 +239,87 @@ final class HeadLook {
 
     /** the turn-around event rebuilt the matrices: turn the head again by what it is at now (no time passes) */
     static void reapply(Object player) {
-        if (failed || player == null || !enabled || !ready) return;
+        if (failed || player == null || !ready) return;
         try {
             State s = states.get(player);
-            if (s != null) turn(player, s);
+            if (s == null || (s.other ? !othersOn : !enabled)) return;      // zombies: with the player's switch, as before
+            turn(player, s);
         } catch (Throwable t) {
             RBSHook.warn("head look (turn) failed: " + t);
         }
+    }
+
+    /** another player (multiplayer) or another mod's person (an IsoPlayer that is not one of ours): its head towards
+     *  the nearest zombie in its sight that one of our players sees, as ours does; no camera, no companion glances */
+    private static void otherUpdate(Object player, Object chr) throws Exception {
+        State s = states.get(player);
+        if (s == null) {
+            s = new State();
+            s.other = true;
+            states.put(player, s);
+        }
+        long now = System.nanoTime();
+        float dt = s.t == 0 ? 0f : Math.min(0.1f, (now - s.t) / 1e9f);
+        s.t = now;
+        boolean free = free(chr);
+        if (!free) {                                            // the game or the pose has the head: hand it back at once
+            s.yaw = s.pitch = s.wYaw = s.wPitch = 0f;
+            s.has = s.aim = false;
+            s.nextSearch = 0;
+            return;
+        }
+        // an action (eating, reading, looting...): back straight from this pose on, and no search while it lasts
+        String act = actionWithHead(chr);
+        if (act == null) act = otherAction(chr);
+        if (act != null) {
+            s.wYaw = s.wPitch = 0f;
+            s.has = s.aim = false;
+            s.why = "doing " + act;
+            s.nextSearch = 0;                                   // look again at once when it ends
+        } else if (now >= s.nextSearch) {
+            s.nextSearch = now + OTHER_SEARCH_NS
+                    + java.util.concurrent.ThreadLocalRandom.current().nextLong(OTHER_SEARCH_NS / 2);
+            boolean aim = (Boolean) aiming.invoke(chr);
+            float[] want = { 0f, 0f };
+            s.has = false;
+            s.aim = aim;
+            target(chr, want, s, aim ? (gun(chr) ? AIM_CONE : MELEE_CONE) : BEHIND, true);
+            s.wYaw = want[0];
+            s.wPitch = want[1];
+        }
+        float tau = s.wYaw != 0f || s.wPitch != 0f ? TAU_TO : TAU_BACK;
+        s.yaw = approach(s.yaw, s.wYaw, dt, tau);
+        s.pitch = approach(s.pitch, s.wPitch, dt, tau);
+        turn(player, s);
+    }
+
+    /** an action anim on another person, whatever drives it (its own queue is actionWithHead's), or null: the game's
+     *  action system sets PerformingAction (eat, drink, loot, read, reload...) and IsPerformingAnAction for any
+     *  character, and on an MP client for other players from the network too (BaseAction.setActionAnim,
+     *  PlayerActionsState). An NPC eating looks at its food, not at a zombie (user, 2026-12-22) */
+    private static String otherAction(Object chr) {
+        try {
+            if (varString != null) {
+                Object v = varString.invoke(chr, "PerformingAction");
+                if (v != null && !v.toString().isEmpty()) return "action " + v;
+            }
+            if (performing != null && (Boolean) performing.invoke(chr)) return "an action";
+            if (varBool != null && (Boolean) varBool.invoke(chr, "IsPerformingAnAction")) return "an action";
+            return null;
+        } catch (Throwable e) {
+            return null;                                        // looked at as usual this time
+        }
+    }
+
+    /** seen on screen: by this player (ours), or for another person by any of our players */
+    private static boolean seen(Object z, int pn, boolean other) throws Exception {
+        if (!other) return ((Number) targetAlpha.invoke(z, pn)).floatValue() >= 0.5f;
+        Object[] ps = (Object[]) fPlayers.get(null);
+        int n = ps == null ? 0 : Math.min(ps.length, fNumPlayers.getInt(null));
+        for (int i = 0; i < n; i++) {
+            if (ps[i] != null && ((Number) targetAlpha.invoke(z, i)).floatValue() >= 0.5f) return true;
+        }
+        return false;
     }
 
     /** a zombie: its head towards the player it chases */
@@ -404,9 +498,10 @@ final class HeadLook {
     }
 
     /** the nearest zombie this player sees within 'cone' of the facing (in front or to the side; aiming: near the
-     *  aim line): {yaw, pitch} towards it; true when there is one (or one to glance at) */
+     *  aim line): {yaw, pitch} towards it; true when there is one (or one to glance at). 'other': another player or
+     *  another mod's person - a zombie one of our players sees, no companions */
     @SuppressWarnings("unchecked")
-    private static boolean target(Object chr, float[] out, State s, float cone) throws Exception {
+    private static boolean target(Object chr, float[] out, State s, float cone, boolean other) throws Exception {
         boolean aimed = cone < BEHIND;
         s.npc = false;
         Object cell = getCell.invoke(chr);
@@ -415,7 +510,7 @@ final class HeadLook {
             s.why = aimed ? "aiming" : "nothing";
             return false;
         }
-        int pn = (Integer) playerNum.invoke(chr);
+        int pn = other ? -1 : (Integer) playerNum.invoke(chr);
         float px = ((Number) chrX.invoke(chr)).floatValue(), py = ((Number) chrY.invoke(chr)).floatValue();
         float pz = ((Number) chrZ.invoke(chr)).floatValue();
         Object fw = chrForward.invoke(chr);
@@ -447,7 +542,7 @@ final class HeadLook {
             // follows the player everywhere: never looked at like a zombie - the head stayed turned to it (user,
             // 2026-11-18) - only noted for the glances now and then when nothing else is to be looked at (npcGlance)
             if (zUseless != null && (Boolean) zUseless.invoke(z)) {
-                if (!aimed && Math.abs(a) <= BEHIND && d < npcBest && ((Number) targetAlpha.invoke(z, pn)).floatValue() >= 0.5f) {
+                if (!other && !aimed && Math.abs(a) <= BEHIND && d < npcBest && seen(z, pn, false)) {
                     npcBest = d;
                     npcYaw = a;
                     npcPitch = (float) Math.atan2(((Boolean) onFloor.invoke(z) ? CRAWLER : FACE) - eye, d);
@@ -456,7 +551,7 @@ final class HeadLook {
             }
             boolean in = Math.abs(a) <= cone;
             if (in ? d >= best : (Math.abs(a) > BEHIND || d >= bestOut)) continue;
-            if (((Number) targetAlpha.invoke(z, pn)).floatValue() < 0.5f) continue;     // not seen by this player
+            if (!seen(z, pn, other)) continue;                  // not seen by this player (other: by any of ours)
             if ((Boolean) zFakeDead.invoke(z) || (Boolean) zSitWall.invoke(z)) continue;  // looks like a corpse
             boolean c =(Boolean) zCrawling.invoke(z) || (Boolean) onFloor.invoke(z);
             float pt = (float) Math.atan2((c ? CRAWLER : FACE) - eye, d);
@@ -529,6 +624,15 @@ final class HeadLook {
             if (now >= zSummaryAt) {
                 zSummaryAt = now + 30_000_000_000L;
                 RBSHook.log(String.format(Locale.ROOT, "head look: %d zombie head pose(s) turned to their player so far", zTurned));
+            }
+            return;
+        }
+        if (s.other) {
+            oTurned++;
+            long now = System.nanoTime();
+            if (now >= oSummaryAt) {
+                oSummaryAt = now + 30_000_000_000L;
+                RBSHook.log(String.format(Locale.ROOT, "head look: %d head pose(s) of other people turned so far (last: %s)", oTurned, s.why));
             }
             return;
         }
@@ -779,6 +883,21 @@ final class HeadLook {
             }
             zUseless = optional(zombieClass, "isUseless");
             noType = HeadLook.class.getDeclaredMethod("noMetaType");
+            try {                                                   // other people: our players, an action sent over
+                varString = igc.getMethod("getVariableString", String.class);
+            } catch (NoSuchMethodException e) {
+                varString = null;
+            }
+            try {
+                Field ps = playerClass.getField("players"), np = playerClass.getField("numPlayers");
+                if (ps.getType().isArray() && np.getType() == int.class) {
+                    fPlayers = ps;
+                    fNumPlayers = np;
+                }
+            } catch (NoSuchFieldException e) {
+                fPlayers = fNumPlayers = null;
+            }
+            if (fPlayers == null) RBSHook.log("head look: no list of our players in this game version - other people's heads are left alone");
             ready = true;
             RBSHook.log(String.format(Locale.ROOT, "head look ready - the player looks at the nearest zombie in sight within %.0f tiles (down at crawlers; aiming a gun: in the aim line; melee stance: in front)%s",
                     range, idleSec > 0f ? String.format(Locale.ROOT, "; standing still %.0f s: at the camera", idleSec) : ""));
@@ -809,7 +928,7 @@ final class HeadLook {
             long mt = Files.getLastModifiedTime(p).toMillis();
             if (mt == cfgMtime) return;
             cfgMtime = mt;
-            boolean en = enabled, zo = zombiesOn;
+            boolean en = enabled, zo = zombiesOn, ot = false;   // no others line (an older mod): off
             float rg = range, id = 0f;                          // no idle line (an older mod): off
             for (String line : Files.readAllLines(p, StandardCharsets.UTF_8)) {
                 int eq = line.indexOf('=');
@@ -821,16 +940,18 @@ final class HeadLook {
                         case "range": rg = (float) Math.max(1, Math.min(30, Double.parseDouble(v))); break;
                         case "zombies": zo = !(v.equals("0") || v.equalsIgnoreCase("false")); break;
                         case "idle": id = (float) Math.max(0, Math.min(3600, Double.parseDouble(v))); break;
+                        case "others": ot = !(v.equals("0") || v.equalsIgnoreCase("false")); break;
                         default: break;
                     }
                 } catch (NumberFormatException ignored) {}
             }
             enabled = en;
             zombiesOn = zo;
+            othersOn = ot;
             range = rg;
             idleSec = id;
-            RBSHook.log(String.format(Locale.ROOT, "head look config: enabled=%s range=%.0f tiles, zombies=%s, standing still: %s",
-                    en, rg, zo, id > 0f ? String.format(Locale.ROOT, "at the camera after %.0f s", id) : "off"));
+            RBSHook.log(String.format(Locale.ROOT, "head look config: enabled=%s range=%.0f tiles, zombies=%s, standing still: %s, other people: %s",
+                    en, rg, zo, id > 0f ? String.format(Locale.ROOT, "at the camera after %.0f s", id) : "off", ot ? "on" : "off"));
         } catch (Exception e) {
             RBSHook.warn("head look config: " + e);
         }

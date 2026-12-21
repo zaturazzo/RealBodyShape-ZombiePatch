@@ -107,7 +107,7 @@ final class Jiggle {
 
     static volatile boolean enabled = true, players = true;
     /** women players too; 0 while Hotsco's New Body replaces the female body (its EX add-on has its own physics) */
-    private static volatile boolean femalePlayers = true;
+    private static volatile boolean femalePlayers = true, malePlayers = true;
     private static volatile float strength = 0.5f;          // 50 %: what looked right in game (2026-11-06)
     private static volatile float bustPct = 0.6f, bagsPct = 1f, limbsPct = 1f, breathPct = 1f, hitsPct = 1f;
     private static volatile float buttPct = 1f, underwearBoost = UNDERWEAR_BOOST;
@@ -265,7 +265,7 @@ final class Jiggle {
             if (!ready) init();
             if (failed) return;
             Object female = fieldOf(fFemaleBody);
-            if ((model == female && femalePlayers) || model == fieldOf(fMaleBody)) bodyModel(model);
+            if ((model == female && femalePlayers) || (model == fieldOf(fMaleBody) && malePlayers)) bodyModel(model);
         } catch (Throwable t) {
             RBSHook.warn("jiggle (preview body) failed: " + t);
         }
@@ -279,13 +279,14 @@ final class Jiggle {
             if (failed || !playerClass.isInstance(chr)) return;
             // another mod's body (e.g. a child's): it and its clothes stay as they are
             Object female = fieldOf(fFemaleBody);
-            boolean shared = (model == female && femalePlayers) || model == fieldOf(fMaleBody);
+            boolean shared = (model == female && femalePlayers) || (model == fieldOf(fMaleBody) && malePlayers);
             Boolean was = sharedBody.put(chr, shared);
             if (!shared && !Boolean.FALSE.equals(was) && !(Boolean) chrAnimal.invoke(chr) && bodyLogs++ < 4) {
                 // said once per player: another mod's body (e.g. a child's) keeps the game's shaders on it and its pieces
                 RBSHook.log("jiggle: the player's body is not the game's shared one - it and its clothes and hair keep their own"
                         + " shaders: given " + modelName(model) + ", the game's female " + modelName(female) + ", male "
-                        + modelName(fieldOf(fMaleBody)) + (femalePlayers ? "" : " (female_players=0)"));
+                        + modelName(fieldOf(fMaleBody)) + (femalePlayers ? "" : " (female_players=0)")
+                        + (malePlayers ? "" : " (male_players=0)"));
             }
             if (!shared) return;
             bodyModel(model);
@@ -1284,7 +1285,7 @@ final class Jiggle {
             long mt = Files.getLastModifiedTime(p).toMillis();
             if (mt == cfgMtime) return;
             cfgMtime = mt;
-            boolean en = enabled, pl = players, fp = true;
+            boolean en = enabled, pl = players, fp = true, mp = true;
             float st = strength, pf = playerFrom, bu = bustPct, ba = bagsPct, li = limbsPct, br = breathPct, hi = hitsPct;
             float bt = buttPct, uw = underwearBoost;
             boolean sw = true, hv = false;
@@ -1299,6 +1300,7 @@ final class Jiggle {
                         case "strength": st = (float) Math.max(0, Math.min(400, Double.parseDouble(v))) / 100f; break;
                         case "players": pl = !(v.equals("0") || v.equalsIgnoreCase("false")); break;
                         case "female_players": fp = !(v.equals("0") || v.equalsIgnoreCase("false")); break;
+                        case "male_players": mp = !(v.equals("0") || v.equalsIgnoreCase("false")); break;
                         case "player_from": pf = (float) Math.max(30, Math.min(150, Double.parseDouble(v))); break;
                         case "bust": bu = pct(v); break;
                         case "bags": ba = pct(v); break;
@@ -1321,6 +1323,7 @@ final class Jiggle {
             strength = st;
             players = pl;
             femalePlayers = fp;
+            malePlayers = mp;
             playerFrom = pf;
             bustPct = bu;
             bagsPct = ba;

@@ -21,7 +21,10 @@ import java.util.WeakHashMap;
  * Corpses drawn by DeadBodyAtlas are handled the same way, through the visual Limbs remembers for AnimatedModel.
  * An NPC drawn part of the way between two bodies (RBSHook.blendStep, 2026-11-22) wears the variant below; its clothes
  * get the two variants' maps mixed that far (each affine), and its body the map from the variant below to that mix -
- * 14 NPC bodies from the 4 files.
+ * 14 NPC bodies from the 4 files. A dead player's zombie is drawn this way too, by the weight at death (2026-12-20,
+ * RealBodyShape.bodyAtDeath), and a corpse keeps it (RBSHook.corpseBlend).
+ * A sex whose body another mod replaced (2026-12-20, RBSHook.stretchedModel): that mod's body stays, and it and the
+ * clothes get the variant's maps, the body BODY_SHARE of the move (the clothes stay over it).
  */
 final class Fit {
     private static volatile boolean failed, ready;
@@ -31,6 +34,11 @@ final class Fit {
     /** a key: sex*4*Q + variant*Q + step toward the next variant (0..Q-1, 0 = the variant itself); the body's own maps
      *  under BODY + key */
     private static final int Q = RBSHook.BLEND_STEPS, KEYS = 2 * 4 * Q, BODY = KEYS;
+    /** the same slots once more for zombies on another mod's body (its clothes STRETCH + key, the body STRETCH + BODY + key) */
+    private static final int STRETCH = 2 * KEYS, SLOTS = 2 * STRETCH;
+    /** how much of the clothes' move another mod's body makes when it grows: of 1.0 / 0.9 / 0.8 tried on Showcase's and
+     *  VSGirlBody's bodies in 10 of their clothes each (skin out at Obese 7.2 / 6.1 / 5.5 % at the worst of the four) */
+    static final float BODY_SHARE = 0.85f;
 
     /** character -> {variant model, key} with an expiry, like Limbs */
     private static final Map<Object, Object[]> byChar = Collections.synchronizedMap(new WeakHashMap<>());
@@ -73,8 +81,8 @@ final class Fit {
         Object body = fModelMesh.get(z[0]);
         Object bodyData = body == null ? null : fMeshSkinning.get(body);
         int key = (Integer) z[1];
-        boolean isBody = bodyData == data;
-        if (isBody && key % Q == 0) {                          // the body itself already has the shape
+        boolean isBody = bodyData == data, stretched = key >= STRETCH;
+        if (isBody && !stretched && key % Q == 0) {            // the body itself already has the shape
             if (!bodySeen) {
                 bodySeen = true;
                 RBSHook.log("clothes: body mesh recognised - only the meshes on top of it are reshaped");
@@ -83,13 +91,19 @@ final class Fit {
         }
         if (bodyData == null) return;                          // body still loading: cannot tell it from clothes yet
         if (!ensureLayout(t)) return;
+        Object ref = null;
+        if (stretched) {                                       // the measure of the game's space (MeshSpace.convert)
+            Object rm = fModelMesh.get(z[3]);
+            ref = rm == null ? null : fMeshSkinning.get(rm);
+            if (ref == null) return;                           // still loading
+        }
         PlayerFit.refresh();                                   // the mod's skip list and the models it has data for
         String path = MeshInfo.path(player, data);
         if (!isBody && (PlayerFit.skipped(path) || PlayerFit.skipped(plain(path)))) return;
         int slot = isBody ? BODY + key : key;                  // a blended body: moved from the variant below
         float[][] maps;
         try {
-            maps = mapsFor(player, data, slot, path);
+            maps = mapsFor(player, data, slot, path, ref);
         } catch (Throwable e) {
             leave(data, slot);                                 // this piece stays as the game made it, the others go on
             if (pieceErrors++ < 10) RBSHook.warn("clothes: " + path + ": " + e + " - left as it is");
@@ -103,7 +117,7 @@ final class Fit {
     private static void leave(Object data, int slot) {
         float[][][] all = perMesh.get(data);
         if (all == null) {
-            all = new float[2 * KEYS][][];
+            all = new float[SLOTS][][];
             perMesh.put(data, all);
         }
         all[slot] = new float[0][];
@@ -203,7 +217,9 @@ final class Fit {
             if (e != null && now < (Long) e[2]) return e[0] == NONE ? null : e;
             Object[] r = null;
             if (RBSHook.isLiveZombie(chr)) {
-                if (RBSHook.zombiesEnabled() && RBSHook.wearsVariant(chr)) r = describeLive(chr);
+                if (RBSHook.zombiesEnabled()) {
+                    r = RBSHook.wearsVariant(chr) ? describeLive(chr) : describeStretched(chr, RBSHook.visualOf(chr), true);
+                }
             } else if (Others.wearsVariant(chr)) {
                 // the body it really draws (a mod's person: the HD add-on's when there): the body is told from its clothes by it
                 boolean female = Others.isFemale(chr);
@@ -211,7 +227,8 @@ final class Fit {
                 r = describe(female, v, 0, RBSHook.otherVariantModel(chr, female, v),
                         Others.isNpcPerson(chr) ? "person of another mod" : "player");
             }
-            byChar.put(chr, r == null ? new Object[]{ NONE, 0, now + 2_000_000_000L } : new Object[]{ r[0], r[1], now + 2_000_000_000L });
+            byChar.put(chr, r == null ? new Object[]{ NONE, 0, now + 2_000_000_000L }
+                    : new Object[]{ r[0], r[1], now + 2_000_000_000L, r.length > 3 ? r[3] : null });
             return r;
         }
         if (!RBSHook.zombiesEnabled()) return null;
@@ -227,8 +244,26 @@ final class Fit {
             int v = (Integer) o[1];
             return describe(female, v, 0, RBSHook.wornVariantModel(female, v), "corpse of another mod's person");
         }
-        if (!RBSHook.wearsVariant(visual)) return null;
+        if (!RBSHook.wearsVariant(visual)) return describeStretched(visual, visual, false);
         return describe(visual);
+    }
+
+    /** a zombie (key: the character; a corpse's: its visual) on another mod's body that is moved to its variant:
+     *  {that body, STRETCH + key, -, Zombie Bodies' Normal body}; null when it stays as that mod made it */
+    private static Object[] describeStretched(Object key, Object visual, boolean live) throws Exception {
+        Object model = RBSHook.stretchedModel(key);
+        if (model == null || visual == null) return null;
+        boolean female = RBSHook.isFemaleVisual(visual);
+        int v = RBSHook.variantOf(visual);
+        int q = v >= RBSHook.NAMES.length - 1 ? 0 : live ? RBSHook.blendStep(visual) : RBSHook.corpseBlend(visual, v);
+        if (v == RBSHook.NORMAL && q == 0) return null;
+        Object ref = RBSHook.variantModelOf(female, RBSHook.NORMAL);
+        if (ref == null) return null;
+        if (diag < 8) {
+            diag++;
+            RBSHook.log("clothes: " + (female ? "female " : "male ") + RBSHook.NAMES[v] + " zombie on another mod's body - the body and its clothes are moved");
+        }
+        return new Object[]{ model, STRETCH + (female ? 0 : 4 * Q) + v * Q + q, 0L, ref };
     }
 
     /** a corpse's (or a copy's): the variant it keeps, and the model it really draws (the HD add-on's, when there) */
@@ -236,7 +271,7 @@ final class Fit {
         if (visual == null) return null;
         boolean female = RBSHook.isFemaleVisual(visual);
         int v = RBSHook.variantOf(visual);
-        return describe(female, v, 0, RBSHook.corpseWorn(visual, female, v), "zombie");
+        return describe(female, v, RBSHook.corpseBlend(visual, v), RBSHook.corpseWorn(visual, female, v), "zombie");
     }
 
     /** a live zombie: its variant, and the step toward the next one when it is an NPC set so; the model it really
@@ -247,7 +282,7 @@ final class Fit {
         boolean female = RBSHook.isFemaleVisual(visual);
         int v = RBSHook.variantOf(visual);
         int q = v < RBSHook.NAMES.length - 1 ? RBSHook.blendStep(visual) : 0;
-        return describe(female, v, q, RBSHook.zombieVariantModel(chr, female, v), q > 0 ? "NPC" : "zombie");
+        return describe(female, v, q, RBSHook.zombieVariantModel(chr, female, v), q > 0 ? "NPC or dead player" : "zombie");
     }
 
     private static Object[] describe(boolean female, int v, int q, Object worn, String who) throws Exception {
@@ -273,19 +308,20 @@ final class Fit {
         return path != null && path.startsWith("rbsclean/") ? path.substring(9) : path;
     }
 
-    private static float[][] mapsFor(Object player, Object data, int slot, String path) throws Exception {
+    private static float[][] mapsFor(Object player, Object data, int slot, String path, Object ref) throws Exception {
         float[][][] all = perMesh.get(data);
         if (all == null) {
-            all = new float[2 * KEYS][][];
+            all = new float[SLOTS][][];
             perMesh.put(data, all);
         }
         float[][] m = all[slot];
         if (m != null) return m.length == 0 ? null : m;
-        boolean body = slot >= BODY;
+        boolean stretched = slot >= STRETCH, body = slot % STRETCH >= BODY;
         int key = slot % KEYS;
         float[][][] table = FitTable.MAPS[key / (4 * Q)];
         int v = key % (4 * Q) / Q, q = key % Q;
         float[][] byBone = table == null || v >= table.length ? null
+                : stretched ? stretchMaps(table, v, q / (float) Q, body)
                 : q == 0 ? (body ? null : table[v])
                 : blend(table[v], v + 1 < table.length ? table[v + 1] : null, q / (float) Q, body);
         Map<String, Integer> names = (Map<String, Integer>) fBoneIndices.get(data);
@@ -320,10 +356,25 @@ final class Fit {
         // a mod's mesh in a space of its own (FBX scaled x100...); the size guard only for pieces without the mod's data
         // (some of the game's pads have boxes reaching far off the body and always fitted fine; never the body itself)
         boolean ours = body || path == null || PlayerFit.known(plain(path));
-        m = MeshSpace.convert(player, data, m, (body ? "blended body: " : "clothes: ") + path, ours ? null : MeshInfo.box(player, data));
+        m = MeshSpace.convert(player, data, m, (stretched && body ? "another mod's body: " : body ? "blended body: " : "clothes: ") + path,
+                ours ? null : MeshInfo.box(player, data), ref);
         if (m == null) return null;                              // not yet: try again next time
         all[slot] = m;
         return m.length == 0 ? null : m;
+    }
+
+    /** the maps of a zombie on another mod's body, t of the way from variant v to the next: from that mod's body, which
+     *  is the Normal one here (no map); its body grows BODY_SHARE of what the clothes over it do */
+    static float[][] stretchMaps(float[][][] table, int v, float t, boolean body) {
+        float[][] lo = v == RBSHook.NORMAL ? null : table[v];
+        float[][] hi = t <= 0f || v + 1 >= table.length || v + 1 == RBSHook.NORMAL ? null : table[v + 1];
+        float[][] m = lo == null && hi == null ? null : blend(lo, hi, t, false);
+        if (m == null || !body || v < RBSHook.NORMAL) return m;
+        for (float[] a : m) {
+            if (a == null) continue;
+            for (int k = 0; k < 12; k++) a[k] = IDENTITY[k] + BODY_SHARE * (a[k] - IDENTITY[k]);
+        }
+        return m;
     }
 
     /**

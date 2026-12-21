@@ -111,7 +111,22 @@ final class Clean {
         String last = lower.substring(lower.lastIndexOf('/') + 1);
         if (last.contains(".")) return exists(cleanFull) ? clean : "";
         String ext = firstExisting(full);
-        return ext != null && ext.equals(firstExisting(cleanFull)) ? clean : "";
+        if (ext == null || !ext.equals(firstExisting(cleanFull))) return "";
+        // another mod's body for the women or the men (2026-12-20): its own .x of a piece, refitted to that body, is the
+        // one loaded - the copy stands in only for the files Real Body Shape rewrites for the player
+        if (RBSHook.bodiesLeft() && !ours(full + ext)) return "";
+        return clean;
+    }
+
+    /** the file loaded for this path is one of Real Body Shape's mods' */
+    private static boolean ours(String path) throws Exception {
+        Object p = getString.invoke(fileSystem, path);
+        return p != null && p.toString().replace('\\', '/').toLowerCase(Locale.ROOT).contains("/mods/realbodyshape");
+    }
+
+    /** the config changed whose bodies are left to another mod: the names are looked up again */
+    static void forget() {
+        cache.clear();
     }
 
     /** the file the game would load for a model path without its extension (the first type that exists, across the
@@ -128,6 +143,17 @@ final class Clean {
             RBSHook.warn("could not tell where " + base + " is loaded from: " + t);
         }
         return null;
+    }
+
+    /** the file the game has for this path across the mods (media/... with its extension), or null */
+    static String fileOf(String path) {
+        try {
+            if (!ready) init();
+            Object p = failed ? null : getString.invoke(fileSystem, path);
+            return p != null && new File(p.toString()).isFile() ? p.toString() : null;
+        } catch (Throwable t) {
+            return null;
+        }
     }
 
     private static String firstExisting(String base) throws Exception {

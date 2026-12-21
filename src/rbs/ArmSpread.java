@@ -129,6 +129,8 @@ final class ArmSpread {
             } else if (zombieClass.isInstance(chr)) {
                 Object v = RBSHook.visualOf(chr);
                 if (v == null) return;
+                // a body another mod chose, left as it is: no belly for the arms to clear
+                if (!RBSHook.wearsVariant(chr) && RBSHook.stretchedModel(chr) == null) return;
                 int var = RBSHook.variantOf(v);
                 if (var < 0 || var >= VARIANT_AMOUNT.length) return;
                 amount = VARIANT_AMOUNT[var];
